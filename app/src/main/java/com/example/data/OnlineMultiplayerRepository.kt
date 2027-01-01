@@ -23,7 +23,8 @@ import kotlinx.coroutines.tasks.await
 import kotlin.random.Random
 
 class OnlineMultiplayerRepository(private val db: FirebaseFirestore) {
-    private val auth = Firebase.auth
+    private val auth
+        get() = Firebase.auth
 
     private fun requireUserId(): String =
         auth.currentUser?.uid

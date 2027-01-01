@@ -135,4 +135,5 @@ data class OnlineLobbyUiState(
     val statusMessage: String = "",
     val errorMessage: String? = null,
     val isBusy: Boolean = false,
+    val needsGoogleSignIn: Boolean = false,
 )

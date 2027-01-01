@@ -57,6 +57,7 @@ private const val SHARED_APP_URL = "https://ais-pre-7dmgjxkqx7ydhmvdmaagvu-15101
 fun OnlineWaitingDialog(
     state: OnlineLobbyUiState,
     onPlayVsBotInstead: () -> Unit,
+    onSignInWithGoogle: (() -> Unit)? = null,
     onCancel: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -196,7 +197,29 @@ fun OnlineWaitingDialog(
                     }
                 }
 
-                if (!state.isPrivateRoom && !isError) {
+                if (state.needsGoogleSignIn && onSignInWithGoogle != null) {
+                    BrassPrimaryButton(
+                        text = "Sign in with Google",
+                        onClick = onSignInWithGoogle,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("online_dialog_google_sign_in_button"),
+                    )
+                    OutlinedButton(
+                        onClick = onPlayVsBotInstead,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, BrassGold.copy(alpha = 0.6f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = BrassBright),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("switch_to_bot_button"),
+                    ) {
+                        Icon(Icons.Filled.SmartToy, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Play Offline vs Bot Now", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                } else if (!state.isPrivateRoom && !isError) {
                     OutlinedButton(
                         onClick = onPlayVsBotInstead,
                         shape = RoundedCornerShape(12.dp),

@@ -436,6 +436,7 @@ class CarromViewModel(
                 errorMessage = null,
                 statusMessage = "Creating room...",
                 isBusy = true,
+                needsGoogleSignIn = false,
             )
         }
         _overlay.value = LobbyOverlay.ONLINE_WAIT
@@ -444,8 +445,9 @@ class CarromViewModel(
             _onlineLobby.update {
                 it.copy(
                     phase = OnlineLobbyPhase.ERROR,
-                    errorMessage = "Online server is unavailable in this build. You can play Offline vs Bot or Pass & Play anytime.",
+                    errorMessage = "Sign in with Google to create Live Online Rooms and play with friends!",
                     isBusy = false,
+                    needsGoogleSignIn = true,
                 )
             }
             _overlay.value = LobbyOverlay.ONLINE_WAIT
@@ -505,6 +507,7 @@ class CarromViewModel(
                 errorMessage = null,
                 statusMessage = "Joining room $clean...",
                 isBusy = true,
+                needsGoogleSignIn = false,
             )
         }
         _overlay.value = LobbyOverlay.ONLINE_WAIT
@@ -513,8 +516,9 @@ class CarromViewModel(
             _onlineLobby.update {
                 it.copy(
                     phase = OnlineLobbyPhase.ERROR,
-                    errorMessage = "Online server is unavailable in this build. You can play Offline vs Bot or Pass & Play anytime.",
+                    errorMessage = "Sign in with Google to join Live Online Rooms!",
                     isBusy = false,
+                    needsGoogleSignIn = true,
                 )
             }
             _overlay.value = LobbyOverlay.ONLINE_WAIT
@@ -560,13 +564,21 @@ class CarromViewModel(
                 errorMessage = null,
                 statusMessage = "Finding real player for ${arena.name}...",
                 isBusy = true,
+                needsGoogleSignIn = false,
             )
         }
         _overlay.value = LobbyOverlay.ONLINE_WAIT
         updatePresenceStatus("MATCHMAKING")
         val repo = onlineRepo
         if (repo == null) {
-            enterArenaMatch(arena, ruleStyle)
+            _onlineLobby.update {
+                it.copy(
+                    phase = OnlineLobbyPhase.ERROR,
+                    errorMessage = "Sign in with Google to play Online Multiplayer, or play Offline vs Bot now!",
+                    isBusy = false,
+                    needsGoogleSignIn = true,
+                )
+            }
             return
         }
         viewModelScope.launch {
@@ -632,6 +644,7 @@ class CarromViewModel(
                 errorMessage = null,
                 statusMessage = "",
                 isBusy = false,
+                needsGoogleSignIn = false,
             )
         }
         if (_overlay.value == LobbyOverlay.ONLINE_WAIT) {

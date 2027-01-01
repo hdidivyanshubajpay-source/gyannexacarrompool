@@ -751,7 +751,10 @@ fun InboxDialog(onDismiss: () -> Unit) {
 fun ProfileDialog(
     stats: PlayerStats,
     isPremiumPassUnlocked: Boolean = false,
+    isGoogleSignedIn: Boolean = false,
     onChangeName: (String, onResult: (Boolean, String) -> Unit) -> Unit = { _, cb -> cb(false, "Unavailable") },
+    onGoogleSignIn: (() -> Unit)? = null,
+    onSignOut: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     var editingName by remember { mutableStateOf(false) }
@@ -925,6 +928,44 @@ fun ProfileDialog(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("${stats.queensCaptured}", fontWeight = FontWeight.Black, color = RubyQueen, fontSize = 20.sp)
                     Text("Queens", fontSize = 11.sp, color = ParchmentMuted)
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = if (isGoogleSignedIn) PlusGreen.copy(alpha = 0.2f) else WalnutCardElevated,
+                border = BorderStroke(1.dp, if (isGoogleSignedIn) PlusGreen else BrassGold.copy(alpha = 0.45f)),
+            ) {
+                Text(
+                    text = if (isGoogleSignedIn) "Google Connected • Live Online Ready" else "Guest Mode • Offline Only",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isGoogleSignedIn) PlusGreen else ParchmentMuted,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                )
+            }
+            if (!isGoogleSignedIn && onGoogleSignIn != null) {
+                Spacer(Modifier.height(8.dp))
+                BrassPrimaryButton(
+                    text = "Sign in with Google",
+                    onClick = onGoogleSignIn,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("profile_google_sign_in_button"),
+                )
+            } else if (isGoogleSignedIn && onSignOut != null) {
+                Spacer(Modifier.height(8.dp))
+                androidx.compose.material3.OutlinedButton(
+                    onClick = onSignOut,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, FoulRed.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("profile_sign_out_button"),
+                ) {
+                    Text("Sign Out", fontWeight = FontWeight.Bold, color = IvoryCream)
                 }
             }
         }

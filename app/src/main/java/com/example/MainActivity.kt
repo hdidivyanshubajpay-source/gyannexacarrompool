@@ -34,9 +34,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.credentials.CredentialManager
 import com.example.analytics.AnalyticsHelper
+import com.example.auth.onGoogleSignInClicked
+import com.example.auth.signOutGoogle
 import com.example.data.GameStrings
 import com.example.data.OnlineMultiplayerRepository
+import kotlinx.coroutines.launch
 import com.example.model.AppTab
 import com.example.model.GameRoute
 import com.example.model.LobbyOverlay
@@ -273,12 +278,90 @@ private fun AppContent(
                 onDeepLinkConsumed()
             }
         }
-        GyanNexaCarromApp(viewModel = viewModel)
+        val scope = rememberCoroutineScope()
+        val cm = remember(context) {
+            try {
+                CredentialManager.create(context)
+            } catch (e: Throwable) {
+                e.printStackTrace()
+                null
+            }
+        }
+        GyanNexaCarromApp(
+            viewModel = viewModel,
+            isGoogleSignedIn = user != null,
+            onGoogleSignIn = {
+                val manager = cm ?: return@GyanNexaCarromApp
+                onGoogleSignInClicked(
+                    context = context,
+                    credentialManager = manager,
+                    onAuthSuccess = {
+                        currentUser = try {
+                            Firebase.auth.currentUser
+                        } catch (e: Throwable) {
+                            e.printStackTrace()
+                            null
+                        }
+                        persistSession("google")
+                        AnalyticsHelper.logLogin(context, "google")
+                        viewModel.closeOverlay()
+                    },
+                    onAuthError = { msg ->
+                        try {
+                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                        } catch (e: Throwable) {
+                            e.printStackTrace()
+                        }
+                    },
+                    scope = scope,
+                )
+            },
+            onSignOut = {
+                val manager = cm
+                if (manager != null) {
+                    signOutGoogle(
+                        credentialManager = manager,
+                        scope = scope,
+                        onBeforeSignOut = { viewModel.cleanupBeforeSignOut() },
+                        onSignOutComplete = {
+                            try {
+                                sessionPrefs?.edit()?.putBoolean(KEY_SESSION_ACTIVE, false)?.apply()
+                            } catch (e: Throwable) {
+                                e.printStackTrace()
+                            }
+                            currentUser = null
+                            hasActiveSession = false
+                        },
+                    )
+                } else {
+                    scope.launch {
+                        try {
+                            viewModel.cleanupBeforeSignOut()
+                            Firebase.auth.signOut()
+                        } catch (e: Throwable) {
+                            e.printStackTrace()
+                        }
+                        try {
+                            sessionPrefs?.edit()?.putBoolean(KEY_SESSION_ACTIVE, false)?.apply()
+                        } catch (e: Throwable) {
+                            e.printStackTrace()
+                        }
+                        currentUser = null
+                        hasActiveSession = false
+                    }
+                }
+            },
+        )
     }
 }
 
 @Composable
-fun GyanNexaCarromApp(viewModel: CarromViewModel) {
+fun GyanNexaCarromApp(
+    viewModel: CarromViewModel,
+    isGoogleSignedIn: Boolean = false,
+    onGoogleSignIn: () -> Unit = {},
+    onSignOut: () -> Unit = {},
+) {
     val context = LocalContext.current
     val stats by viewModel.stats.collectAsStateWithLifecycle()
     val passState by viewModel.passState.collectAsStateWithLifecycle()
@@ -431,6 +514,7 @@ fun GyanNexaCarromApp(viewModel: CarromViewModel) {
         LobbyOverlay.ONLINE_WAIT -> OnlineWaitingDialog(
             state = onlineLobby,
             onPlayVsBotInstead = viewModel::switchWaitingToBotMatch,
+            onSignInWithGoogle = if (!isGoogleSignedIn) onGoogleSignIn else null,
             onCancel = viewModel::cancelOnlineWaitOrLeave,
         )
         LobbyOverlay.LEADERBOARD -> LeaderboardDialog(
@@ -501,7 +585,10 @@ fun GyanNexaCarromApp(viewModel: CarromViewModel) {
         LobbyOverlay.PROFILE -> ProfileDialog(
             stats = stats,
             isPremiumPassUnlocked = passState.isPremiumUnlocked,
+            isGoogleSignedIn = isGoogleSignedIn,
             onChangeName = viewModel::changePlayerNameWithDiamonds,
+            onGoogleSignIn = onGoogleSignIn,
+            onSignOut = onSignOut,
             onDismiss = viewModel::closeOverlay,
         )
         LobbyOverlay.SETTINGS -> SettingsModalDialog(
