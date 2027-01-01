@@ -84,6 +84,7 @@ import com.example.ui.theme.TopWoodDark
 import com.example.viewmodel.CarromViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
@@ -128,6 +129,11 @@ class MainActivity : ComponentActivity() {
             e.printStackTrace()
         }
         super.onCreate(savedInstanceState)
+        try {
+            ensureFirebaseInitialized(applicationContext)
+        } catch (e: Throwable) {
+            e.printStackTrace()
+        }
         try {
             extractRoomCode(intent)
         } catch (e: Throwable) {
@@ -200,6 +206,51 @@ class MainActivity : ComponentActivity() {
                 pendingRoomCodeState.value = code
             }
         }
+    }
+}
+
+private fun ensureFirebaseInitialized(context: Context) {
+    try {
+        val appCtx = context.applicationContext ?: context
+        if (FirebaseApp.getApps(appCtx).isNotEmpty()) return
+        val defaultApp = try {
+            FirebaseApp.initializeApp(appCtx)
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            null
+        }
+        if (defaultApp != null && FirebaseApp.getApps(appCtx).isNotEmpty()) return
+
+        fun resString(name: String): String {
+            return try {
+                val id = appCtx.resources.getIdentifier(name, "string", appCtx.packageName)
+                if (id != 0) appCtx.getString(id) else ""
+            } catch (_: Throwable) {
+                ""
+            }
+        }
+
+        val appId = resString("google_app_id")
+        val apiKey = resString("google_api_key")
+        val projectId = resString("project_id")
+        val storageBucket = resString("google_storage_bucket")
+        val senderId = resString("gcm_defaultSenderId")
+        val databaseId = resString("firestore_database_id")
+
+        if (appId.isNotBlank() && apiKey.isNotBlank()) {
+            val builder = FirebaseOptions.Builder()
+                .setApplicationId(appId)
+                .setApiKey(apiKey)
+            if (projectId.isNotBlank()) builder.setProjectId(projectId)
+            if (storageBucket.isNotBlank()) builder.setStorageBucket(storageBucket)
+            if (senderId.isNotBlank()) builder.setGcmSenderId(senderId)
+            if (databaseId.isNotBlank() && projectId.isNotBlank()) {
+                builder.setDatabaseUrl("https://$projectId.firebaseio.com")
+            }
+            FirebaseApp.initializeApp(appCtx, builder.build())
+        }
+    } catch (e: Throwable) {
+        e.printStackTrace()
     }
 }
 
@@ -325,13 +376,7 @@ private fun AppContent(
                     initializer {
                         var repoError: String? = null
                         val repo = try {
-                            try {
-                                if (FirebaseApp.getApps(app).isEmpty()) {
-                                    FirebaseApp.initializeApp(app)
-                                }
-                            } catch (e: Throwable) {
-                                e.printStackTrace()
-                            }
+                            ensureFirebaseInitialized(app)
                             val databaseId = try { app.getString(R.string.firestore_database_id) } catch (e: Throwable) { "" }
                             val db = if (databaseId.isNotBlank()) {
                                 try {
