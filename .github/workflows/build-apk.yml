@@ -33,6 +33,33 @@ jobs:
           echo "ANDROID_HOME=$SDK_PATH" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_PATH" >> "$GITHUB_ENV"
           echo "Using preinstalled Android SDK at: $SDK_PATH"
+          echo "Installed platforms:"
+          ls -1 "$SDK_PATH/platforms" 2>/dev/null || echo "  (none)"
+          echo "Installed build-tools:"
+          ls -1 "$SDK_PATH/build-tools" 2>/dev/null || echo "  (none)"
+
+          SDKMGR="$(command -v sdkmanager || find "$SDK_PATH/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+          if [ -n "$SDKMGR" ]; then
+            { yes || true; } | "$SDKMGR" --sdk_root="$SDK_PATH" --licenses >/dev/null 2>&1 || true
+            NEED_PLATFORM=0
+            NEED_BT=0
+            if [ ! -d "$SDK_PATH/platforms/android-37.0" ] && [ ! -d "$SDK_PATH/platforms/android-37" ]; then
+              NEED_PLATFORM=1
+            fi
+            if [ ! -d "$SDK_PATH/build-tools/37.0.0" ]; then
+              NEED_BT=1
+            fi
+            if [ "$NEED_PLATFORM" -eq 1 ] || [ "$NEED_BT" -eq 1 ]; then
+              echo "Installing missing Android SDK 37 components via $SDKMGR..."
+              PKGS=()
+              [ "$NEED_PLATFORM" -eq 1 ] && PKGS+=("platforms;android-37.0")
+              [ "$NEED_BT" -eq 1 ] && PKGS+=("build-tools;37.0.0")
+              "$SDKMGR" --sdk_root="$SDK_PATH" "${PKGS[@]}" || {
+                echo "Fallback: trying platforms;android-37 and build-tools;37.0.0"
+                "$SDKMGR" --sdk_root="$SDK_PATH" "platforms;android-37" "build-tools;37.0.0"
+              }
+            fi
+          fi
 
       - name: Setup Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
