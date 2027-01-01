@@ -119,6 +119,16 @@ service cloud.firestore {
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
+    function isValidUser(data) {
+      return data.keys().hasAll(['userId', 'name', 'loginType', 'coins', 'diamonds', 'isOnline']) &&
+             data.userId is string && data.userId == request.auth.uid &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 32 &&
+             data.loginType in ['guest', 'google'] &&
+             data.coins is int && data.coins >= 0 &&
+             data.diamonds is int && data.diamonds >= 0 &&
+             data.isOnline is bool;
+    }
+
     // --- 1. LIVE LOBBY PRESENCE (X / 500 Online) ---
     // Non-PII public game presence only (no email/phone). Own-doc write isolation.
     match /presence/{userId} {
@@ -128,6 +138,16 @@ service cloud.firestore {
                                isValidId(userId) &&
                                request.auth.uid == userId &&
                                isValidPresence(incoming());
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // --- 1.5. USERS PROFILE COLLECTION ---
+    match /users/{userId} {
+      allow get, list: if isSignedIn() && isValidId(userId);
+      allow create, update: if isSignedIn() &&
+                                isValidId(userId) &&
+                                request.auth.uid == userId &&
+                                isValidUser(incoming());
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
     }
 

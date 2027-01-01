@@ -108,6 +108,38 @@ class OnlineMultiplayerRepository(private val db: FirebaseFirestore) {
         )
     }
 
+    // --- 2B. USERS PROFILE AUTO-CREATION & MERGE ---
+    suspend fun upsertUserProfile(
+        userId: String,
+        name: String,
+        loginType: String,
+        coins: Int,
+        diamonds: Int,
+    ): Result<Unit> {
+        val docPath = "users/$userId"
+        return try {
+            val docRef = db.collection("users").document(userId)
+            val payload = mapOf(
+                "userId" to userId,
+                "name" to sanitizeName(name),
+                "loginType" to loginType,
+                "coins" to coins.coerceAtLeast(0).toLong(),
+                "diamonds" to diamonds.coerceAtLeast(0).toLong(),
+                "lastSeen" to FieldValue.serverTimestamp(),
+                "isOnline" to true,
+                "createdAt" to FieldValue.serverTimestamp(), // ignored on merge if exists
+            )
+            // Use SetOptions.merge() so createdAt is only set once, preserving existing stats/strikers/pass
+            docRef.set(payload, com.google.firebase.firestore.SetOptions.merge()).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
     // --- 2. CLOUD LEADERBOARD ---
     suspend fun syncLeaderboard(name: String, level: Int, coins: Int, wins: Int): Result<Unit> {
         var docPath = "leaderboard/${auth.currentUser?.uid ?: "unauth"}"

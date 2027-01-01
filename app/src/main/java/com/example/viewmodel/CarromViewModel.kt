@@ -184,6 +184,18 @@ class CarromViewModel(
                         coins = effective.coins,
                         wins = effective.matchesWon,
                     )
+                    onlineRepo?.upsertUserProfile(
+                        userId = currentUserId,
+                        name = effective.guestName,
+                        loginType = if (initialGoogleName.isNotBlank() || currentUserId != "local_guest") "google" else "guest",
+                        coins = effective.coins,
+                        diamonds = effective.gems,
+                    )
+                    onlineRepo?.updatePresence(
+                        name = effective.guestName,
+                        level = effective.level,
+                        status = currentPresenceStatus,
+                    )
                 }
             }
         }
