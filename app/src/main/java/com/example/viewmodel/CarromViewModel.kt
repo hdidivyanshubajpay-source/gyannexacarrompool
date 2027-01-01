@@ -11,6 +11,7 @@ import com.example.data.OnlineLobbyUiState
 import com.example.data.OnlineMultiplayerRepository
 import com.example.data.OnlineRoom
 import com.example.data.PlayerMetaPrefs
+import com.google.firebase.FirebaseApp
 import com.google.firebase.firestore.FirebaseFirestore
 import com.example.data.mapToDisc
 import com.example.engine.CarromBotAI
@@ -60,13 +61,39 @@ class CarromViewModel(
     private val onlineRepo: OnlineMultiplayerRepository? = null,
     val currentUserId: String = "local_guest",
     private val initialGoogleName: String = "",
+    initialRepoError: String? = null,
 ) : ViewModel() {
+    private val appContext = application.applicationContext
+    private var repoInitError: String? = initialRepoError
+
     private val repo: OnlineMultiplayerRepository? by lazy {
         onlineRepo ?: try {
-            val db = FirebaseFirestore.getInstance()
+            try {
+                if (FirebaseApp.getApps(appContext).isEmpty()) {
+                    FirebaseApp.initializeApp(appContext)
+                }
+            } catch (e: Throwable) {
+                e.printStackTrace()
+            }
+            val databaseId = try {
+                appContext.getString(com.example.R.string.firestore_database_id)
+            } catch (e: Throwable) {
+                ""
+            }
+            val db = if (databaseId.isNotBlank()) {
+                try {
+                    FirebaseFirestore.getInstance(databaseId)
+                } catch (e: Throwable) {
+                    e.printStackTrace()
+                    FirebaseFirestore.getInstance()
+                }
+            } else {
+                FirebaseFirestore.getInstance()
+            }
             OnlineMultiplayerRepository(db, currentUserId = currentUserId)
         } catch (e: Throwable) {
             e.printStackTrace()
+            repoInitError = e.localizedMessage ?: e.message ?: e.toString()
             null
         }
     }
@@ -567,10 +594,11 @@ class CarromViewModel(
         _overlay.value = LobbyOverlay.ONLINE_WAIT
         val repo = this.repo
         if (repo == null) {
+            val reason = repoInitError ?: if (onlineRepo == null) "onlineRepo == null" else "repo == null"
             _onlineLobby.update {
                 it.copy(
                     phase = OnlineLobbyPhase.ERROR,
-                    errorMessage = "Online service unavailable right now. Please try again!",
+                    errorMessage = "Online service unavailable right now ($reason). Please try again!",
                     isBusy = false,
                 )
             }
@@ -648,10 +676,11 @@ class CarromViewModel(
         _overlay.value = LobbyOverlay.ONLINE_WAIT
         val repo = this.repo
         if (repo == null) {
+            val reason = repoInitError ?: if (onlineRepo == null) "onlineRepo == null" else "repo == null"
             _onlineLobby.update {
                 it.copy(
                     phase = OnlineLobbyPhase.ERROR,
-                    errorMessage = "Online service unavailable right now. Please try again!",
+                    errorMessage = "Online service unavailable right now ($reason). Please try again!",
                     isBusy = false,
                 )
             }
@@ -716,10 +745,11 @@ class CarromViewModel(
         updatePresenceStatus("MATCHMAKING")
         val repo = this.repo
         if (repo == null) {
+            val reason = repoInitError ?: if (onlineRepo == null) "onlineRepo == null" else "repo == null"
             _onlineLobby.update {
                 it.copy(
                     phase = OnlineLobbyPhase.ERROR,
-                    errorMessage = "Online service unavailable right now. Please try again!",
+                    errorMessage = "Online service unavailable right now ($reason). Please try again!",
                     isBusy = false,
                 )
             }

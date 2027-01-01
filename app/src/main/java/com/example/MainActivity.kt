@@ -83,6 +83,7 @@ import com.example.ui.theme.LobbyCrimsonEdge
 import com.example.ui.theme.TopWoodDark
 import com.example.viewmodel.CarromViewModel
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
@@ -322,16 +323,30 @@ private fun AppContent(
                 val app = context.applicationContext as Application
                 val factory = viewModelFactory {
                     initializer {
+                        var repoError: String? = null
                         val repo = try {
+                            try {
+                                if (FirebaseApp.getApps(app).isEmpty()) {
+                                    FirebaseApp.initializeApp(app)
+                                }
+                            } catch (e: Throwable) {
+                                e.printStackTrace()
+                            }
                             val databaseId = try { app.getString(R.string.firestore_database_id) } catch (e: Throwable) { "" }
                             val db = if (databaseId.isNotBlank()) {
-                                try { FirebaseFirestore.getInstance(databaseId) } catch (e: Throwable) { FirebaseFirestore.getInstance() }
+                                try {
+                                    FirebaseFirestore.getInstance(databaseId)
+                                } catch (e: Throwable) {
+                                    e.printStackTrace()
+                                    FirebaseFirestore.getInstance()
+                                }
                             } else {
                                 FirebaseFirestore.getInstance()
                             }
                             OnlineMultiplayerRepository(db, currentUserId = uid)
                         } catch (e: Throwable) {
                             e.printStackTrace()
+                            repoError = e.localizedMessage ?: e.message ?: e.toString()
                             null
                         }
                         CarromViewModel(
@@ -339,6 +354,7 @@ private fun AppContent(
                             onlineRepo = repo,
                             currentUserId = uid,
                             initialGoogleName = googleName,
+                            initialRepoError = repoError,
                         )
                     }
                 }
