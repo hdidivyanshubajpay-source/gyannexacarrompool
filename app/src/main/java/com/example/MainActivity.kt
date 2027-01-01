@@ -53,7 +53,6 @@ import com.example.ui.components.SpinWheelDialog
 import com.example.ui.components.TopWoodHeaderBar
 import com.example.ui.components.WoodenBottomNavBar
 import com.example.ui.screens.ArenaSelectScreen
-import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.EventsScreen
 import com.example.ui.screens.FriendsScreen
 import com.example.ui.screens.GamePlayScreen
@@ -74,11 +73,19 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        extractRoomCode(intent)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(TopWoodDark.toArgb()),
-            navigationBarStyle = SystemBarStyle.dark(LobbyCrimsonEdge.toArgb()),
-        )
+        try {
+            extractRoomCode(intent)
+        } catch (e: Throwable) {
+            e.printStackTrace()
+        }
+        try {
+            enableEdgeToEdge(
+                statusBarStyle = SystemBarStyle.dark(TopWoodDark.toArgb()),
+                navigationBarStyle = SystemBarStyle.dark(LobbyCrimsonEdge.toArgb()),
+            )
+        } catch (e: Throwable) {
+            e.printStackTrace()
+        }
         setContent {
             GyanNexaCarromTheme {
                 AppContent(
@@ -111,46 +118,93 @@ private fun AppContent(
     pendingDeepLinkRoomCode: String?,
     onDeepLinkConsumed: () -> Unit,
 ) {
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    var currentUser by remember {
+        mutableStateOf(
+            try {
+                Firebase.auth.currentUser
+            } catch (e: Throwable) {
+                e.printStackTrace()
+                null
+            },
+        )
+    }
+
     DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
+        val auth = try {
+            Firebase.auth
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            null
         }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+        val listener = try {
+            FirebaseAuth.AuthStateListener { firebaseAuth ->
+                currentUser = try {
+                    firebaseAuth.currentUser
+                } catch (e: Throwable) {
+                    e.printStackTrace()
+                    null
+                }
+            }
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            null
+        }
+        try {
+            if (auth != null && listener != null) {
+                auth.addAuthStateListener(listener)
+            }
+        } catch (e: Throwable) {
+            e.printStackTrace()
+        }
+        onDispose {
+            try {
+                if (auth != null && listener != null) {
+                    auth.removeAuthStateListener(listener)
+                }
+            } catch (e: Throwable) {
+                e.printStackTrace()
+            }
+        }
     }
 
     val user = currentUser
-    if (user == null) {
-        AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
-    } else {
-        val uid = user.uid
-        val googleName = user.displayName?.trim().orEmpty()
-        key(uid) {
-            val viewModel: CarromViewModel = viewModel(
-                key = uid,
-                factory = viewModelFactory {
-                    initializer {
-                        val app = checkNotNull(this[APPLICATION_KEY]) as Application
-                        val databaseId = app.getString(R.string.firestore_database_id)
-                        val db = FirebaseFirestore.getInstance(databaseId)
-                        CarromViewModel(
-                            application = app,
-                            onlineRepo = OnlineMultiplayerRepository(db),
-                            currentUserId = uid,
-                            initialGoogleName = googleName,
-                        )
+    val uid = user?.uid ?: "local_guest"
+    val googleName = user?.displayName?.trim().orEmpty()
+
+    key(uid) {
+        val viewModel: CarromViewModel = viewModel(
+            key = uid,
+            factory = viewModelFactory {
+                initializer {
+                    val app = checkNotNull(this[APPLICATION_KEY]) as Application
+                    val repo = if (user != null) {
+                        try {
+                            val databaseId = app.getString(R.string.firestore_database_id)
+                            val db = FirebaseFirestore.getInstance(databaseId)
+                            OnlineMultiplayerRepository(db)
+                        } catch (e: Throwable) {
+                            e.printStackTrace()
+                            null
+                        }
+                    } else {
+                        null
                     }
-                },
-            )
-            LaunchedEffect(pendingDeepLinkRoomCode) {
-                if (!pendingDeepLinkRoomCode.isNullOrBlank()) {
-                    viewModel.joinCustomRoom(pendingDeepLinkRoomCode)
-                    onDeepLinkConsumed()
+                    CarromViewModel(
+                        application = app,
+                        onlineRepo = repo,
+                        currentUserId = uid,
+                        initialGoogleName = googleName,
+                    )
                 }
+            },
+        )
+        LaunchedEffect(pendingDeepLinkRoomCode) {
+            if (!pendingDeepLinkRoomCode.isNullOrBlank()) {
+                viewModel.joinCustomRoom(pendingDeepLinkRoomCode)
+                onDeepLinkConsumed()
             }
-            GyanNexaCarromApp(viewModel = viewModel)
         }
+        GyanNexaCarromApp(viewModel = viewModel)
     }
 }
 

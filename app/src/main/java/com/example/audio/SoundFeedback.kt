@@ -24,11 +24,16 @@ import kotlin.math.sin
 class SoundFeedback(context: Context) {
     private val sampleRate = 22050
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        context.getSystemService(VibratorManager::class.java)?.defaultVibrator
-    } else {
-        @Suppress("DEPRECATION")
-        context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+    private val vibrator: Vibrator? = try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            context.getSystemService(VibratorManager::class.java)?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        }
+    } catch (e: Throwable) {
+        e.printStackTrace()
+        null
     }
 
     var soundEnabled: Boolean = true
@@ -95,8 +100,8 @@ class SoundFeedback(context: Context) {
 
     private fun vibrate(durationMs: Long, amplitude: Int) {
         val v = vibrator ?: return
-        if (!v.hasVibrator()) return
         runCatching {
+            if (!v.hasVibrator()) return
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 v.vibrate(VibrationEffect.createOneShot(durationMs, amplitude))
             } else {

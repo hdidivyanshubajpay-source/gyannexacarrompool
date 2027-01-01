@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
@@ -14,7 +15,9 @@ import com.example.model.ChestTier
 import com.example.model.PlayerStats
 import com.example.model.RuleStyle
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import java.io.IOException
 
 private val Context.carromDataStore by preferencesDataStore(name = "gyannexa_carrom_prefs_v2")
 
@@ -47,7 +50,11 @@ class GamePreferences(private val context: Context) {
         val SELECTED_ARENA = stringPreferencesKey("selected_arena")
     }
 
-    val statsFlow: Flow<PlayerStats> = context.carromDataStore.data.map { prefs ->
+    val statsFlow: Flow<PlayerStats> = context.carromDataStore.data
+        .catch { e ->
+            if (e is IOException) emit(emptyPreferences()) else throw e
+        }
+        .map { prefs ->
         val lang = prefs[Keys.LANGUAGE]?.let {
             runCatching { AppLanguage.valueOf(it) }.getOrNull()
         } ?: AppLanguage.ENGLISH

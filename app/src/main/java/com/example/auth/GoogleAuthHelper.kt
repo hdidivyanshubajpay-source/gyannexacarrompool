@@ -43,7 +43,8 @@ private fun resolveDefaultWebClientId(context: Context): String? {
     if (resId == 0) return null
     return try {
         context.getString(resId).takeIf { it.isNotBlank() }
-    } catch (_: Exception) {
+    } catch (e: Throwable) {
+        e.printStackTrace()
         null
     }
 }
@@ -58,7 +59,14 @@ fun attemptAutoSignIn(
     onUnauthenticated: () -> Unit,
     scope: CoroutineScope,
 ) {
-    if (Firebase.auth.currentUser != null) {
+    val alreadySignedIn = try {
+        Firebase.auth.currentUser != null
+    } catch (e: Throwable) {
+        e.printStackTrace()
+        onUnauthenticated()
+        return
+    }
+    if (alreadySignedIn) {
         onAuthSuccess()
         return
     }
@@ -162,7 +170,11 @@ fun signOutGoogle(
             } catch (e: Exception) {
                 Log.w("Auth", "Failed to clear credential state: ${e.message}")
             } finally {
-                Firebase.auth.signOut()
+                try {
+                    Firebase.auth.signOut()
+                } catch (e: Throwable) {
+                    e.printStackTrace()
+                }
                 onSignOutComplete()
             }
         }

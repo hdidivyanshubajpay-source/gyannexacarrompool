@@ -53,9 +53,9 @@ private data class PendingShotMeta(
 
 class CarromViewModel(
     application: Application,
-    private val onlineRepo: OnlineMultiplayerRepository,
-    val currentUserId: String,
-    private val initialGoogleName: String,
+    private val onlineRepo: OnlineMultiplayerRepository? = null,
+    val currentUserId: String = "local_guest",
+    private val initialGoogleName: String = "",
 ) : ViewModel() {
     private val prefs = GamePreferences(application)
     val sound = SoundFeedback(application)
@@ -84,7 +84,7 @@ class CarromViewModel(
     private val _cloudLeaderboard = MutableStateFlow<List<LeaderboardEntry>>(emptyList())
     val cloudLeaderboard: StateFlow<List<LeaderboardEntry>> = _cloudLeaderboard.asStateFlow()
 
-    private val _preferOnlineMode = MutableStateFlow(true)
+    private val _preferOnlineMode = MutableStateFlow(onlineRepo != null)
     val preferOnlineMode: StateFlow<Boolean> = _preferOnlineMode.asStateFlow()
 
     private var turnPocketedCoins = mutableListOf<CoinType>()
@@ -143,7 +143,7 @@ class CarromViewModel(
                 if (effective.coins != lastSyncedCoins || effective.matchesWon != lastSyncedWins) {
                     lastSyncedCoins = effective.coins
                     lastSyncedWins = effective.matchesWon
-                    onlineRepo.syncLeaderboard(
+                    onlineRepo?.syncLeaderboard(
                         name = effective.guestName,
                         level = effective.level,
                         coins = effective.coins,
@@ -156,21 +156,22 @@ class CarromViewModel(
     }
 
     private fun startPresenceAndLeaderboardObservers() {
+        val repo = onlineRepo ?: return
         presenceJob?.cancel()
         presenceJob = viewModelScope.launch {
             while (true) {
                 val s = _stats.value
-                onlineRepo.updatePresence(s.guestName, s.level, currentPresenceStatus)
+                repo.updatePresence(s.guestName, s.level, currentPresenceStatus)
                 delay(45_000L)
             }
         }
         viewModelScope.launch {
-            onlineRepo.observeOnlineCount().collect { count ->
+            repo.observeOnlineCount().collect { count ->
                 _onlineLobby.update { it.copy(onlineCount = count) }
             }
         }
         viewModelScope.launch {
-            onlineRepo.observeLeaderboard().collect { list ->
+            repo.observeLeaderboard().collect { list ->
                 val entries = list.mapIndexed { idx, row ->
                     LeaderboardEntry(
                         rank = idx + 1,
@@ -188,14 +189,15 @@ class CarromViewModel(
 
     suspend fun cleanupBeforeSignOut() {
         cancelOnlineWaitOrLeave()
-        onlineRepo.removePresence()
+        onlineRepo?.removePresence()
     }
 
     private fun updatePresenceStatus(status: String) {
         currentPresenceStatus = status
+        val repo = onlineRepo ?: return
         viewModelScope.launch {
             val s = _stats.value
-            onlineRepo.updatePresence(s.guestName, s.level, status)
+            repo.updatePresence(s.guestName, s.level, status)
         }
     }
 
@@ -209,8 +211,8 @@ class CarromViewModel(
             _overlay.value = LobbyOverlay.NONE
             sound.playQueen()
             val s = _stats.value
-            onlineRepo.updatePresence(name, s.level, currentPresenceStatus)
-            onlineRepo.syncLeaderboard(name, s.level, s.coins, s.matchesWon)
+            onlineRepo?.updatePresence(name, s.level, currentPresenceStatus)
+            onlineRepo?.syncLeaderboard(name, s.level, s.coins, s.matchesWon)
         }
     }
 
@@ -229,9 +231,21 @@ class CarromViewModel(
             )
         }
         _overlay.value = LobbyOverlay.ONLINE_WAIT
+        val repo = onlineRepo
+        if (repo == null) {
+            _onlineLobby.update {
+                it.copy(
+                    phase = OnlineLobbyPhase.ERROR,
+                    errorMessage = "Online server is unavailable in this build. You can play Offline vs Bot or Pass & Play anytime.",
+                    isBusy = false,
+                )
+            }
+            _overlay.value = LobbyOverlay.ONLINE_WAIT
+            return
+        }
         viewModelScope.launch {
             val s = _stats.value
-            val result = onlineRepo.createRoom(
+            val result = repo.createRoom(
                 hostName = s.guestName,
                 hostLevel = s.level,
                 ruleStyle = ruleStyle,
@@ -286,9 +300,21 @@ class CarromViewModel(
             )
         }
         _overlay.value = LobbyOverlay.ONLINE_WAIT
+        val repo = onlineRepo
+        if (repo == null) {
+            _onlineLobby.update {
+                it.copy(
+                    phase = OnlineLobbyPhase.ERROR,
+                    errorMessage = "Online server is unavailable in this build. You can play Offline vs Bot or Pass & Play anytime.",
+                    isBusy = false,
+                )
+            }
+            _overlay.value = LobbyOverlay.ONLINE_WAIT
+            return
+        }
         viewModelScope.launch {
             val s = _stats.value
-            val result = onlineRepo.joinRoomByCode(clean, s.guestName, s.level)
+            val result = repo.joinRoomByCode(clean, s.guestName, s.level)
             result.onSuccess { room ->
                 val arena = ArenaCatalog.byId(room.arenaId)
                 val rule = room.parsedRuleStyle()
@@ -330,9 +356,14 @@ class CarromViewModel(
         }
         _overlay.value = LobbyOverlay.ONLINE_WAIT
         updatePresenceStatus("MATCHMAKING")
+        val repo = onlineRepo
+        if (repo == null) {
+            enterArenaMatch(arena, ruleStyle)
+            return
+        }
         viewModelScope.launch {
             val s = _stats.value
-            val result = onlineRepo.findOrCreateMatchmakingRoom(
+            val result = repo.findOrCreateMatchmakingRoom(
                 playerName = s.guestName,
                 playerLevel = s.level,
                 ruleStyle = ruleStyle,
@@ -383,7 +414,7 @@ class CarromViewModel(
         chatObserverJob?.cancel()
         if (wasWaiting && waitingCode.isNotBlank() && _route.value != GameRoute.PLAYING) {
             viewModelScope.launch {
-                onlineRepo.deleteWaitingRoom(waitingCode)
+                onlineRepo?.deleteWaitingRoom(waitingCode)
             }
         }
         _onlineLobby.update {
@@ -409,9 +440,10 @@ class CarromViewModel(
     ) {
         roomObserverJob?.cancel()
         onlineMatchStartedForRoom = null
+        val repo = onlineRepo ?: return
         roomObserverJob = viewModelScope.launch {
             try {
-                onlineRepo.observeRoom(roomCode).collect { room ->
+                repo.observeRoom(roomCode).collect { room ->
                     if (room == null) {
                         if (_route.value == GameRoute.PLAYING && _match.value.onlineRoomCode == roomCode) {
                             _match.update { it.copy(opponentLeft = true, phase = TurnPhase.MATCH_OVER, winner = it.myPlayerIndex) }
@@ -524,8 +556,9 @@ class CarromViewModel(
 
     private fun startObservingChat(roomCode: String) {
         chatObserverJob?.cancel()
+        val repo = onlineRepo ?: return
         chatObserverJob = viewModelScope.launch {
-            onlineRepo.observeChatMessages(roomCode).collect { messages ->
+            repo.observeChatMessages(roomCode).collect { messages ->
                 val historyPairs = messages.takeLast(12).map { msg ->
                     (msg.senderId == currentUserId) to msg.text
                 }
@@ -681,7 +714,7 @@ class CarromViewModel(
             showP1Bubble(text)
             sound.playPocket()
             viewModelScope.launch {
-                onlineRepo.sendChatMessage(
+                onlineRepo?.sendChatMessage(
                     roomCode = state.onlineRoomCode,
                     hostUid = state.onlineHostUid,
                     guestUid = state.onlineGuestUid,
@@ -974,7 +1007,7 @@ class CarromViewModel(
         ) {
             val winnerIfLeft = 1 - current.myPlayerIndex
             viewModelScope.launch {
-                onlineRepo.abandonRoom(current.onlineRoomCode, winnerIfLeft)
+                onlineRepo?.abandonRoom(current.onlineRoomCode, winnerIfLeft)
             }
         }
         roomObserverJob?.cancel()
@@ -1411,7 +1444,7 @@ class CarromViewModel(
                 val nextSeq = lastSyncedShotSeq + 1
                 lastSyncedShotSeq = nextSeq
                 viewModelScope.launch {
-                    onlineRepo.publishShotAndState(
+                    onlineRepo?.publishShotAndState(
                         roomCode = state.onlineRoomCode,
                         shotSeq = nextSeq,
                         lastShooter = shotMeta.shooter,
@@ -1506,7 +1539,7 @@ class CarromViewModel(
             val nextSeq = lastSyncedShotSeq + 1
             lastSyncedShotSeq = nextSeq
             viewModelScope.launch {
-                onlineRepo.publishShotAndState(
+                onlineRepo?.publishShotAndState(
                     roomCode = state.onlineRoomCode,
                     shotSeq = nextSeq,
                     lastShooter = shotMeta.shooter,
