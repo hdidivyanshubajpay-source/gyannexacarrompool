@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.TrackChanges
+import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,6 +41,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.GameStrings
+import com.example.model.CarromPassCatalog
+import com.example.model.CarromPassState
 import com.example.model.LobbyOverlay
 import com.example.model.PlayerStats
 import com.example.model.RuleStyle
@@ -70,6 +73,7 @@ fun LobbyScreen(
     stats: PlayerStats,
     strings: GameStrings,
     onlineCount: Int,
+    passState: CarromPassState = CarromPassState(),
     onOpenCustomRooms: () -> Unit,
     onSelectModeForArena: (RuleStyle) -> Unit,
     onOpenOverlay: (LobbyOverlay) -> Unit,
@@ -161,6 +165,75 @@ fun LobbyScreen(
                         fontWeight = FontWeight.ExtraBold,
                         color = IvoryCream,
                     )
+                }
+            }
+
+            // Prominent Royal-Blue & Gold GyanNexa Carrom Pass Banner
+            androidx.compose.material3.Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Color.Transparent,
+                border = androidx.compose.foundation.BorderStroke(1.8.dp, BrassBright),
+                onClick = { onOpenOverlay(LobbyOverlay.CARROM_PASS) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 2.dp)
+                    .height(50.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(Color(0xFF0E2A5C), Color(0xFF1D4ED8), Color(0xFF0E2A5C))
+                        )
+                    )
+                    .testTag("lobby_carrom_pass_banner"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Filled.WorkspacePremium,
+                            contentDescription = "GyanNexa Carrom Pass",
+                            tint = BrassBright,
+                            modifier = Modifier.size(26.dp),
+                        )
+                        androidx.compose.foundation.layout.Spacer(Modifier.size(8.dp))
+                        Column {
+                            Text(
+                                text = "GyanNexa Carrom Pass",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Black,
+                                color = BrassBright,
+                            )
+                            Text(
+                                text = "Tier ${passState.currentTier}/${CarromPassCatalog.tiers.size} • Free & Premium Rewards",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFDBEAFE),
+                            )
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (passState.unclaimedCount > 0) {
+                            NotificationBadge(count = passState.unclaimedCount, color = BadgeRed)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(if (passState.isPremiumUnlocked) Color(0xFF15803D) else BrassBright)
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                text = if (passState.isPremiumUnlocked) "ACTIVE" else "500 💎",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Black,
+                                color = if (passState.isPremiumUnlocked) IvoryCream else EspressoBg,
+                            )
+                        }
+                    }
                 }
             }
 

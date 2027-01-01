@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Diamond
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Language
@@ -37,11 +38,14 @@ import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.TrackChanges
 import androidx.compose.material.icons.filled.Vibration
+import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -85,6 +89,7 @@ import com.example.ui.theme.BrassBright
 import com.example.ui.theme.BrassGold
 import com.example.ui.theme.EmeraldBright
 import com.example.ui.theme.EspressoBg
+import com.example.ui.theme.FoulRed
 import com.example.ui.theme.GemBlue
 import com.example.ui.theme.IvoryCream
 import com.example.ui.theme.ParchmentMuted
@@ -743,18 +748,170 @@ fun InboxDialog(onDismiss: () -> Unit) {
 }
 
 @Composable
-fun ProfileDialog(stats: PlayerStats, onDismiss: () -> Unit) {
+fun ProfileDialog(
+    stats: PlayerStats,
+    isPremiumPassUnlocked: Boolean = false,
+    onChangeName: (String, onResult: (Boolean, String) -> Unit) -> Unit = { _, cb -> cb(false, "Unavailable") },
+    onDismiss: () -> Unit,
+) {
+    var editingName by remember { mutableStateOf(false) }
+    var nameDraft by remember(stats.guestName) { mutableStateOf(stats.guestName.take(15)) }
+    var feedbackMsg by remember { mutableStateOf<String?>(null) }
+    var feedbackIsError by remember { mutableStateOf(false) }
+
     WoodDialogShell(title = "Player Profile", onDismiss = onDismiss) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-            Box(
-                modifier = Modifier.size(64.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF1D4ED8)).border(2.dp, BrassBright, RoundedCornerShape(14.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Filled.Person, contentDescription = null, tint = IvoryCream, modifier = Modifier.size(40.dp))
+            Box(contentAlignment = Alignment.TopEnd) {
+                Box(
+                    modifier = Modifier
+                        .size(70.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (isPremiumPassUnlocked) Color(0xFF1D4ED8) else Color(0xFF1E3A8A))
+                        .border(2.5.dp, if (isPremiumPassUnlocked) Color(0xFFFDE047) else BrassBright, RoundedCornerShape(16.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.Person, contentDescription = null, tint = IvoryCream, modifier = Modifier.size(42.dp))
+                }
+                if (isPremiumPassUnlocked) {
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFB45309))
+                            .border(1.5.dp, Color(0xFFFDE047), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Filled.WorkspacePremium, contentDescription = "VIP Badge", tint = Color(0xFFFDE047), modifier = Modifier.size(16.dp))
+                    }
+                }
             }
             Spacer(Modifier.height(8.dp))
-            Text(stats.guestName, fontWeight = FontWeight.Black, fontSize = 18.sp, color = IvoryCream)
-            Text("Level ${stats.level} • XP ${stats.xp}", fontSize = 12.sp, color = BrassBright)
+
+            // Name row + Edit Pencil button (48.dp touch target)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    text = stats.guestName,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 19.sp,
+                    color = if (isPremiumPassUnlocked) BrassBright else IvoryCream,
+                )
+                IconButton(
+                    onClick = {
+                        nameDraft = stats.guestName.take(15)
+                        feedbackMsg = null
+                        editingName = !editingName
+                    },
+                    modifier = Modifier.testTag("profile_edit_name_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Edit,
+                        contentDescription = "Edit Player Name",
+                        tint = BrassBright,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+
+            if (isPremiumPassUnlocked) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color(0xFF14532D),
+                    border = BorderStroke(1.dp, BrassBright),
+                ) {
+                    Text(
+                        text = "VIP PASS ACTIVE",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Black,
+                        color = BrassBright,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+            }
+
+            Text("Level ${stats.level} • XP ${stats.xp} • ${stats.gems} 💎", fontSize = 12.sp, color = BrassBright)
+
+            if (editingName) {
+                Spacer(Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xFF24110A),
+                    border = BorderStroke(1.5.dp, BrassGold),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = "Change Player Name",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Black,
+                            color = BrassBright,
+                        )
+                        OutlinedTextField(
+                            value = nameDraft,
+                            onValueChange = { if (it.length <= 15) nameDraft = it },
+                            singleLine = true,
+                            label = { Text("New Name (max 15)", color = ParchmentMuted) },
+                            supportingText = { Text("${nameDraft.length}/15", color = ParchmentMuted) },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = IvoryCream,
+                                unfocusedTextColor = IvoryCream,
+                                focusedBorderColor = BrassBright,
+                                unfocusedBorderColor = BrassGold.copy(alpha = 0.6f),
+                                cursorColor = BrassBright,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("edit_name_input"),
+                        )
+                        BrassPrimaryButton(
+                            text = "Save Name — 100 💎",
+                            onClick = {
+                                val trimmed = nameDraft.trim()
+                                if (trimmed.isEmpty()) {
+                                    feedbackIsError = true
+                                    feedbackMsg = "Please enter a non-empty name."
+                                } else {
+                                    onChangeName(trimmed) { ok, msg ->
+                                        feedbackIsError = !ok
+                                        feedbackMsg = msg
+                                        if (ok) editingName = false
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("save_name_100_diamonds_button"),
+                        )
+                    }
+                }
+            }
+
+            if (!feedbackMsg.isNullOrBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (feedbackIsError) FoulRed.copy(alpha = 0.22f) else PlusGreen.copy(alpha = 0.20f),
+                    border = BorderStroke(1.dp, if (feedbackIsError) FoulRed else PlusGreen),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = feedbackMsg.orEmpty(),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = IvoryCream,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    )
+                }
+            }
+
             Spacer(Modifier.height(12.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {

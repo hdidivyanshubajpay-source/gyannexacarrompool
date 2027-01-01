@@ -102,6 +102,42 @@ class GamePreferences(private val context: Context) {
         }
     }
 
+    suspend fun saveCustomNameWithDiamondCost(name: String, diamondCost: Int): Boolean {
+        val clean = name.trim().take(15)
+        if (clean.isBlank()) return false
+        var success = false
+        context.carromDataStore.edit { prefs ->
+            val gems = prefs[Keys.GEMS] ?: 20
+            if (gems >= diamondCost) {
+                prefs[Keys.GEMS] = gems - diamondCost
+                prefs[Keys.GUEST_NAME] = clean
+                prefs[Keys.GUEST_LOGGED_IN] = true
+                success = true
+            }
+        }
+        return success
+    }
+
+    suspend fun spendDiamonds(amount: Int): Boolean {
+        var success = false
+        context.carromDataStore.edit { prefs ->
+            val gems = prefs[Keys.GEMS] ?: 20
+            if (gems >= amount) {
+                prefs[Keys.GEMS] = gems - amount
+                success = true
+            }
+        }
+        return success
+    }
+
+    suspend fun unlockStrikerFree(id: String) {
+        context.carromDataStore.edit { prefs ->
+            val unlocked = (prefs[Keys.UNLOCKED_STRIKERS] ?: setOf("ivory_classic")).toMutableSet()
+            unlocked.add(id)
+            prefs[Keys.UNLOCKED_STRIKERS] = unlocked
+        }
+    }
+
     suspend fun setSound(enabled: Boolean) {
         context.carromDataStore.edit { it[Keys.SOUND_ENABLED] = enabled }
     }
@@ -231,6 +267,25 @@ class GamePreferences(private val context: Context) {
                 success = true
             } else if (currentCoins >= price) {
                 prefs[Keys.COINS] = currentCoins - price
+                unlocked.add(id)
+                prefs[Keys.UNLOCKED_STRIKERS] = unlocked
+                prefs[Keys.SELECTED_STRIKER] = id
+                success = true
+            }
+        }
+        return success
+    }
+
+    suspend fun unlockAndEquipStrikerWithDiamonds(id: String, diamondCost: Int): Boolean {
+        var success = false
+        context.carromDataStore.edit { prefs ->
+            val currentGems = prefs[Keys.GEMS] ?: 20
+            val unlocked = (prefs[Keys.UNLOCKED_STRIKERS] ?: setOf("ivory_classic")).toMutableSet()
+            if (unlocked.contains(id)) {
+                prefs[Keys.SELECTED_STRIKER] = id
+                success = true
+            } else if (currentGems >= diamondCost) {
+                prefs[Keys.GEMS] = currentGems - diamondCost
                 unlocked.add(id)
                 prefs[Keys.UNLOCKED_STRIKERS] = unlocked
                 prefs[Keys.SELECTED_STRIKER] = id

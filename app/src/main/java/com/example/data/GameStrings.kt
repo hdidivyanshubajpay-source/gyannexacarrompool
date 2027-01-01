@@ -83,8 +83,9 @@ class GameStrings(private val lang: AppLanguage) {
 
     val strikersTitle get() = pick("स्ट्राइकर उपकरण", "Equipment & Strikers")
     val strikersSub get() = pick("नए ताक़तवर स्ट्राइकर अनलॉक करें", "Unlock and equip custom strikers")
-    val powerStat get() = pick("ताक़त", "Power")
+    val powerStat get() = pick("ताक़त", "Force")
     val aimStat get() = pick("निशाना", "Aim")
+    val timeStat get() = pick("समय", "Time")
     val equipped get() = pick("चुना हुआ", "Equipped")
     val equip get() = pick("चुनें", "Equip")
 

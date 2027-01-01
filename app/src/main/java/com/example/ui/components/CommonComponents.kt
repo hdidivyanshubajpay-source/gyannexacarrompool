@@ -153,6 +153,40 @@ fun DrawScope.drawStrikerDisc(
     val rim = Color(skin.rimHex)
     val accent = Color(skin.accentHex)
 
+    // Fiery ember aura around Inferno Striker, subtle energy aura for Epic tier
+    when {
+        skin.pattern == StrikerPattern.INFERNO_FLAME -> {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color(0xFFFF6D00).copy(alpha = 0.78f),
+                        Color(0xFFFF1744).copy(alpha = 0.42f),
+                        Color.Transparent,
+                    ),
+                    center = center,
+                    radius = radius * 1.50f,
+                ),
+                radius = radius * 1.50f,
+                center = center,
+            )
+        }
+        skin.tier == com.example.model.StrikerTier.EPIC -> {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        rim.copy(alpha = 0.42f),
+                        accent.copy(alpha = 0.16f),
+                        Color.Transparent,
+                    ),
+                    center = center,
+                    radius = radius * 1.36f,
+                ),
+                radius = radius * 1.36f,
+                center = center,
+            )
+        }
+    }
+
     // Soft drop shadow
     drawCircle(
         color = Color.Black.copy(alpha = 0.42f),
@@ -251,6 +285,54 @@ fun DrawScope.drawStrikerDisc(
             drawCircle(accent, radius * 0.23f, center)
             drawCircle(Color.White.copy(alpha = 0.7f), radius * 0.08f, center)
         }
+        StrikerPattern.INFERNO_FLAME -> {
+            // Molten lava inner ring
+            drawCircle(
+                color = Color(0xFFFF3D00),
+                radius = radius * 0.68f,
+                center = center,
+                style = Stroke(radius * 0.09f),
+            )
+            // Outer 8-point blazing flame star
+            val outerFlame = Path()
+            for (i in 0 until 16) {
+                val r = if (i % 2 == 0) radius * 0.66f else radius * 0.30f
+                val a = (i * PI / 8.0 - PI / 2.0).toFloat()
+                val px = center.x + cos(a) * r
+                val py = center.y + sin(a) * r
+                if (i == 0) outerFlame.moveTo(px, py) else outerFlame.lineTo(px, py)
+            }
+            outerFlame.close()
+            drawPath(
+                path = outerFlame,
+                brush = Brush.radialGradient(
+                    colors = listOf(accent, rim, Color(0xFFD50000)),
+                    center = center,
+                    radius = radius * 0.68f,
+                ),
+            )
+            // Inner white-hot flame star rotated half-step
+            val innerFlame = Path()
+            for (i in 0 until 16) {
+                val r = if (i % 2 == 0) radius * 0.42f else radius * 0.18f
+                val a = (i * PI / 8.0 - PI / 2.0 + PI / 8.0).toFloat()
+                val px = center.x + cos(a) * r
+                val py = center.y + sin(a) * r
+                if (i == 0) innerFlame.moveTo(px, py) else innerFlame.lineTo(px, py)
+            }
+            innerFlame.close()
+            drawPath(path = innerFlame, color = accent.copy(alpha = 0.95f))
+            // Glowing ember core
+            drawCircle(Color.White.copy(alpha = 0.92f), radius * 0.14f, center)
+        }
+        else -> drawExtendedStrikerMotif(
+            pattern = skin.pattern,
+            center = center,
+            radius = radius,
+            core = core,
+            rim = rim,
+            accent = accent,
+        )
     }
 
     // Gloss highlight crescent

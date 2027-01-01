@@ -1,6 +1,7 @@
 package com.example
 
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -27,16 +28,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.analytics.AnalyticsHelper
 import com.example.data.GameStrings
 import com.example.data.OnlineMultiplayerRepository
 import com.example.model.AppTab
 import com.example.model.GameRoute
 import com.example.model.LobbyOverlay
+import com.example.ui.components.CarromPassDialog
 import com.example.ui.components.ChestOpenDialog
 import com.example.ui.components.FreeRewardsDialog
 import com.example.ui.components.GiftRewardDialog
@@ -53,6 +57,7 @@ import com.example.ui.components.SpinWheelDialog
 import com.example.ui.components.TopWoodHeaderBar
 import com.example.ui.components.WoodenBottomNavBar
 import com.example.ui.screens.ArenaSelectScreen
+import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.EventsScreen
 import com.example.ui.screens.FriendsScreen
 import com.example.ui.screens.GamePlayScreen
@@ -86,6 +91,11 @@ class MainActivity : ComponentActivity() {
         } catch (e: Throwable) {
             e.printStackTrace()
         }
+        try {
+            AnalyticsHelper.logAppOpen(this)
+        } catch (e: Throwable) {
+            e.printStackTrace()
+        }
         setContent {
             GyanNexaCarromTheme {
                 AppContent(
@@ -113,11 +123,25 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private const val SESSION_PREFS = "gyannexa_session_prefs"
+private const val KEY_SESSION_ACTIVE = "session_active"
+private const val KEY_SESSION_PROVIDER = "session_provider"
+
 @Composable
 private fun AppContent(
     pendingDeepLinkRoomCode: String?,
     onDeepLinkConsumed: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val sessionPrefs = remember(context) {
+        try {
+            context.getSharedPreferences(SESSION_PREFS, Context.MODE_PRIVATE)
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            null
+        }
+    }
+
     var currentUser by remember {
         mutableStateOf(
             try {
@@ -129,6 +153,29 @@ private fun AppContent(
         )
     }
 
+    var hasActiveSession by remember {
+        mutableStateOf(
+            (try {
+                sessionPrefs?.getBoolean(KEY_SESSION_ACTIVE, false) == true
+            } catch (e: Throwable) {
+                e.printStackTrace()
+                false
+            }) || currentUser != null,
+        )
+    }
+
+    fun persistSession(provider: String) {
+        try {
+            sessionPrefs?.edit()
+                ?.putBoolean(KEY_SESSION_ACTIVE, true)
+                ?.putString(KEY_SESSION_PROVIDER, provider)
+                ?.apply()
+        } catch (e: Throwable) {
+            e.printStackTrace()
+        }
+        hasActiveSession = true
+    }
+
     DisposableEffect(Unit) {
         val auth = try {
             Firebase.auth
@@ -138,11 +185,15 @@ private fun AppContent(
         }
         val listener = try {
             FirebaseAuth.AuthStateListener { firebaseAuth ->
-                currentUser = try {
+                val authedUser = try {
                     firebaseAuth.currentUser
                 } catch (e: Throwable) {
                     e.printStackTrace()
                     null
+                }
+                currentUser = authedUser
+                if (authedUser != null) {
+                    persistSession("google")
                 }
             }
         } catch (e: Throwable) {
@@ -165,6 +216,24 @@ private fun AppContent(
                 e.printStackTrace()
             }
         }
+    }
+
+    if (!hasActiveSession) {
+        AuthScreen(
+            onAuthSuccess = {
+                currentUser = try {
+                    Firebase.auth.currentUser
+                } catch (e: Throwable) {
+                    e.printStackTrace()
+                    null
+                }
+                persistSession("google")
+            },
+            onContinueAsGuest = {
+                persistSession("guest")
+            },
+        )
+        return
     }
 
     val user = currentUser
@@ -210,9 +279,15 @@ private fun AppContent(
 
 @Composable
 fun GyanNexaCarromApp(viewModel: CarromViewModel) {
+    val context = LocalContext.current
     val stats by viewModel.stats.collectAsStateWithLifecycle()
+    val passState by viewModel.passState.collectAsStateWithLifecycle()
     val route by viewModel.route.collectAsStateWithLifecycle()
     val activeTab by viewModel.activeTab.collectAsStateWithLifecycle()
+
+    LaunchedEffect(route) {
+        AnalyticsHelper.logScreenView(context, route.name.lowercase())
+    }
     val overlay by viewModel.overlay.collectAsStateWithLifecycle()
     val matchState by viewModel.match.collectAsStateWithLifecycle()
     val onlineLobby by viewModel.onlineLobby.collectAsStateWithLifecycle()
@@ -276,6 +351,7 @@ fun GyanNexaCarromApp(viewModel: CarromViewModel) {
                                     stats = stats,
                                     strings = strings,
                                     onlineCount = onlineLobby.onlineCount,
+                                    passState = passState,
                                     onOpenCustomRooms = { viewModel.selectTab(AppTab.FRIENDS) },
                                     onSelectModeForArena = viewModel::openArenaSelector,
                                     onOpenOverlay = viewModel::openOverlay,
@@ -413,7 +489,21 @@ fun GyanNexaCarromApp(viewModel: CarromViewModel) {
             }
         }
         LobbyOverlay.INBOX -> InboxDialog(onDismiss = viewModel::closeOverlay)
-        LobbyOverlay.PROFILE -> ProfileDialog(stats = stats, onDismiss = viewModel::closeOverlay)
+        LobbyOverlay.CARROM_PASS -> CarromPassDialog(
+            stats = stats,
+            passState = passState,
+            onUnlockPremium = viewModel::unlockPremiumPass,
+            onClaimFree = viewModel::claimFreePassTier,
+            onClaimPremium = viewModel::claimPremiumPassTier,
+            onAddTestXp = { viewModel.addPassXp(100) },
+            onDismiss = viewModel::closeOverlay,
+        )
+        LobbyOverlay.PROFILE -> ProfileDialog(
+            stats = stats,
+            isPremiumPassUnlocked = passState.isPremiumUnlocked,
+            onChangeName = viewModel::changePlayerNameWithDiamonds,
+            onDismiss = viewModel::closeOverlay,
+        )
         LobbyOverlay.SETTINGS -> SettingsModalDialog(
             stats = stats,
             strings = strings,

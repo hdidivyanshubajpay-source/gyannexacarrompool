@@ -134,6 +134,15 @@ data class FloatingCallout(
     val isPositive: Boolean = true,
 )
 
+enum class StrikerTier(val label: String, val badgeHex: Long, val borderHex: Long) {
+    LEGENDARY("ULTIMATE", 0xFFFF3D00, 0xFFFF6D00),
+    EPIC("EPIC", 0xFFA855F7, 0xFFC084FC),
+    PRO("PRO", 0xFF3B82F6, 0xFF60A5FA),
+    MASTER("MASTER", 0xFF10B981, 0xFF34D399),
+    RARE("RARE", 0xFFF59E0B, 0xFFFBBF24),
+    CLASSIC("CLASSIC", 0xFF9CA3AF, 0xFFD4AF37),
+}
+
 data class StrikerSkin(
     val id: String,
     val nameHi: String,
@@ -145,7 +154,16 @@ data class StrikerSkin(
     val rimHex: Long,
     val accentHex: Long,
     val pattern: StrikerPattern,
-)
+    val tier: StrikerTier = StrikerTier.CLASSIC,
+    val forceRating: Int = 5,
+    val aimRating: Int = 5,
+    val timeRating: Int = 5,
+    val diamondPrice: Int = 0,
+    val unlockPassTier: Int? = null,
+) {
+    val timeBonusSeconds: Int
+        get() = ((timeRating - 5).coerceAtLeast(0)) * 2
+}
 
 enum class StrikerPattern {
     CLASSIC_RINGS,
@@ -154,6 +172,27 @@ enum class StrikerPattern {
     RUBY_STAR,
     ROYAL_COMPASS,
     SUNBURST_GOLD,
+    INFERNO_FLAME,
+    DRAGON_BLAZE,
+    THUNDER_BOLT,
+    ROYAL_PHOENIX,
+    SHADOW_VIPER,
+    CYBER_PULSE,
+    GOLDEN_COBRA,
+    ICE_GLACIER,
+    CRIMSON_FURY,
+    EMERALD_KING,
+    NEON_COMET,
+    OBSIDIAN_STAR,
+    SILVER_FALCON,
+    PLASMA_CORE,
+    SOLAR_FLARE,
+    ARCTIC_WOLF,
+    TITANIUM_EDGE,
+    JADE_DRAGON,
+    AMBER_STRIKE,
+    COBALT_HAWK,
+    BRONZE_KNIGHT,
 }
 
 data class PlayerStats(
@@ -254,4 +293,5 @@ enum class LobbyOverlay {
     PROFILE,
     INSUFFICIENT_COINS,
     ONLINE_WAIT,
+    CARROM_PASS,
 }

@@ -196,16 +196,37 @@ fun CarromBoardCanvas(
                     green = (0.85f - 0.55f * powerFraction).coerceIn(0f, 1f),
                     blue = (0.15f * (1f - powerFraction)).coerceIn(0f, 1f),
                 )
+                val isInfernoEquipped = state.currentPlayer == state.myPlayerIndex &&
+                    equippedStriker.id == "inferno_max"
                 val ringRadius = (0.12f + powerFraction * 0.14f) * playSize
                 drawCircle(
-                    color = Color.Black.copy(alpha = 0.55f),
+                    color = if (isInfernoEquipped && powerFraction >= 0.65f) {
+                        Color(0xFFFF3D00).copy(alpha = 0.85f)
+                    } else {
+                        Color.Black.copy(alpha = 0.55f)
+                    },
                     radius = ringRadius,
                     center = sCenter,
                     style = Stroke(
-                        width = 3.5f,
+                        width = if (isInfernoEquipped && powerFraction >= 0.65f) 5.5f else 3.5f,
                         pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 10f)),
                     ),
                 )
+                if (isInfernoEquipped && powerFraction >= 0.65f) {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color(0xFFFFEA00).copy(alpha = 0.35f * powerFraction),
+                                Color(0xFFFF3D00).copy(alpha = 0.25f * powerFraction),
+                                Color.Transparent,
+                            ),
+                            center = sCenter,
+                            radius = ringRadius * 1.15f,
+                        ),
+                        radius = ringRadius * 1.15f,
+                        center = sCenter,
+                    )
+                }
 
                 // Dark dotted pull-back line behind striker
                 drawLine(

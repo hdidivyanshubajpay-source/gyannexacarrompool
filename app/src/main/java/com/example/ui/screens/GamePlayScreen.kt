@@ -255,6 +255,41 @@ fun GamePlayScreen(
                                 color = Color(0xFF4ADE80),
                             )
                         }
+                        if (state.mode != GameMode.PRACTICE && state.phase == TurnPhase.AIMING && isMyTurn) {
+                            val totalTurnSec = (18 + equippedStriker.timeBonusSeconds).coerceAtLeast(18)
+                            var remainingSec by androidx.compose.runtime.remember(
+                                state.currentPlayer,
+                                state.shotCount,
+                                totalTurnSec,
+                            ) { androidx.compose.runtime.mutableIntStateOf(totalTurnSec) }
+                            LaunchedEffect(state.currentPlayer, state.shotCount, state.paused, totalTurnSec) {
+                                while (remainingSec > 0) {
+                                    if (!state.paused) {
+                                        kotlinx.coroutines.delay(1000L)
+                                        remainingSec = (remainingSec - 1).coerceAtLeast(0)
+                                    } else {
+                                        kotlinx.coroutines.delay(250L)
+                                    }
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (remainingSec <= 5) FoulRed.copy(alpha = 0.85f) else EspressoBg.copy(alpha = 0.65f),
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = if (remainingSec <= 5) IvoryCream else Color(0xFF38BDF8).copy(alpha = 0.7f),
+                                ),
+                                modifier = Modifier.padding(top = 3.dp),
+                            ) {
+                                Text(
+                                    text = "${remainingSec}s",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = if (remainingSec <= 5) IvoryCream else Color(0xFF7DD3FC),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 1.dp),
+                                )
+                            }
+                        }
                     }
 
                     // Right Opponent Avatar + Name + Score + Opponent Disc

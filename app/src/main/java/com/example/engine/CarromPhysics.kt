@@ -23,7 +23,7 @@ object CarromGeometry {
 
     const val MAX_PULL_DISTANCE = 0.24f
     const val CANCEL_PULL_DISTANCE = 0.032f
-    const val BASE_LAUNCH_SPEED = 2.65f
+    const val BASE_LAUNCH_SPEED = 3.35f
 
     const val COIN_MASS = 1.0f
     const val STRIKER_MASS = 1.65f
@@ -78,7 +78,7 @@ data class AimPrediction(
 )
 
 object CarromPhysics {
-    private const val SUB_STEPS = 8
+    private const val SUB_STEPS = 12
     private const val DISC_RESTITUTION = 0.89f
     private const val WALL_RESTITUTION = 0.78f
     private const val LINEAR_DRAG = 1.65f

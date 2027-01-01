@@ -10,6 +10,7 @@ import com.example.data.OnlineLobbyPhase
 import com.example.data.OnlineLobbyUiState
 import com.example.data.OnlineMultiplayerRepository
 import com.example.data.OnlineRoom
+import com.example.data.PlayerMetaPrefs
 import com.example.data.mapToDisc
 import com.example.engine.CarromBotAI
 import com.example.engine.CarromGeometry
@@ -19,6 +20,8 @@ import com.example.model.AppTab
 import com.example.model.ArenaCatalog
 import com.example.model.ArenaTable
 import com.example.model.BotDifficulty
+import com.example.model.CarromPassCatalog
+import com.example.model.CarromPassState
 import com.example.model.ChestSlotState
 import com.example.model.ChestTier
 import com.example.model.CoinType
@@ -58,10 +61,14 @@ class CarromViewModel(
     private val initialGoogleName: String = "",
 ) : ViewModel() {
     private val prefs = GamePreferences(application)
+    private val metaPrefs = PlayerMetaPrefs(application)
     val sound = SoundFeedback(application)
 
     private val _stats = MutableStateFlow(PlayerStats())
     val stats: StateFlow<PlayerStats> = _stats.asStateFlow()
+
+    private val _passState = MutableStateFlow(metaPrefs.loadPassState())
+    val passState: StateFlow<CarromPassState> = _passState.asStateFlow()
 
     private val _route = MutableStateFlow(GameRoute.LOBBY)
     val route: StateFlow<GameRoute> = _route.asStateFlow()
@@ -131,13 +138,41 @@ class CarromViewModel(
     init {
         viewModelScope.launch {
             prefs.statsFlow.collect { s ->
-                val effective = if (!s.guestLoggedIn && initialGoogleName.isNotBlank()) {
-                    prefs.saveGuestLogin(initialGoogleName.take(20))
-                    s.copy(guestName = initialGoogleName.take(20), guestLoggedIn = true)
+                val savedUnlocked = metaPrefs.getUnlockedStrikerIds()
+                val mergedUnlocked = (s.unlockedStrikerIds + savedUnlocked + "ivory_classic")
+                val savedEquipped = metaPrefs.getEquippedStrikerId()
+                val effectiveEquipped = if (savedEquipped != null && mergedUnlocked.contains(savedEquipped)) {
+                    savedEquipped
                 } else {
-                    s
+                    s.selectedStrikerId
+                }
+                val customName = metaPrefs.getCustomName()
+                val effective = when {
+                    customName != null -> s.copy(
+                        guestName = customName,
+                        guestLoggedIn = true,
+                        selectedStrikerId = effectiveEquipped,
+                        unlockedStrikerIds = mergedUnlocked,
+                    )
+                    !s.guestLoggedIn && initialGoogleName.isNotBlank() -> {
+                        val cleaned = initialGoogleName.take(15)
+                        prefs.saveGuestLogin(cleaned)
+                        s.copy(
+                            guestName = cleaned,
+                            guestLoggedIn = true,
+                            selectedStrikerId = effectiveEquipped,
+                            unlockedStrikerIds = mergedUnlocked,
+                        )
+                    }
+                    else -> s.copy(
+                        selectedStrikerId = effectiveEquipped,
+                        unlockedStrikerIds = mergedUnlocked,
+                    )
                 }
                 _stats.value = effective
+                metaPrefs.mirrorCurrencies(effective.coins, effective.gems)
+                metaPrefs.saveUnlockedStrikerIds(effective.unlockedStrikerIds)
+                metaPrefs.saveEquippedStrikerId(effective.selectedStrikerId)
                 sound.soundEnabled = effective.soundEnabled
                 sound.hapticsEnabled = effective.hapticsEnabled
                 if (effective.coins != lastSyncedCoins || effective.matchesWon != lastSyncedWins) {
@@ -213,6 +248,179 @@ class CarromViewModel(
             val s = _stats.value
             onlineRepo?.updatePresence(name, s.level, currentPresenceStatus)
             onlineRepo?.syncLeaderboard(name, s.level, s.coins, s.matchesWon)
+        }
+    }
+
+    // --- UNIVERSAL NAME CUSTOMIZATION (100 DIAMONDS) ---
+    fun changePlayerNameWithDiamonds(newName: String, onResult: (Boolean, String) -> Unit) {
+        try {
+            val clean = newName.trim().take(15)
+            if (clean.isEmpty()) {
+                onResult(false, "Please enter a valid name.")
+                return
+            }
+            val currentGems = _stats.value.gems
+            val cost = CarromPassCatalog.NAME_CHANGE_COST_DIAMONDS
+            if (currentGems < cost) {
+                onResult(false, "You need 100 Diamonds to change your name. Play matches or check the Pass!")
+                return
+            }
+            viewModelScope.launch {
+                try {
+                    val ok = prefs.saveCustomNameWithDiamondCost(clean, cost)
+                    if (ok) {
+                        metaPrefs.saveCustomName(clean)
+                        val updatedGems = (_stats.value.gems - cost).coerceAtLeast(0)
+                        metaPrefs.mirrorCurrencies(_stats.value.coins, updatedGems)
+                        _stats.update { it.copy(guestName = clean, guestLoggedIn = true, gems = updatedGems) }
+                        onlineRepo?.updatePresence(clean, _stats.value.level, currentPresenceStatus)
+                        onlineRepo?.syncLeaderboard(clean, _stats.value.level, _stats.value.coins, _stats.value.matchesWon)
+                        sound.playQueen()
+                        onResult(true, "Name updated to $clean!")
+                    } else {
+                        onResult(false, "You need 100 Diamonds to change your name. Play matches or check the Pass!")
+                    }
+                } catch (e: Throwable) {
+                    e.printStackTrace()
+                    onResult(false, "Could not update name right now.")
+                }
+            }
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            onResult(false, "Could not update name right now.")
+        }
+    }
+
+    // --- GYANNEXA CARROM PASS (FREE + 500 DIAMOND PREMIUM) ---
+    fun addPassXp(amount: Int) {
+        try {
+            val updated = _passState.value.copy(
+                passXp = (_passState.value.passXp + amount.coerceAtLeast(0)).coerceAtMost(9999),
+                statusMessage = null,
+            )
+            _passState.value = updated
+            metaPrefs.savePassState(updated)
+        } catch (e: Throwable) {
+            e.printStackTrace()
+        }
+    }
+
+    fun unlockPremiumPass() {
+        try {
+            val state = _passState.value
+            if (state.isPremiumUnlocked) return
+            val cost = CarromPassCatalog.PREMIUM_COST_DIAMONDS
+            if (_stats.value.gems < cost) {
+                _passState.update {
+                    it.copy(
+                        statusMessage = "You need 500 Diamonds to unlock the Premium Pass!",
+                        statusIsError = true,
+                    )
+                }
+                return
+            }
+            viewModelScope.launch {
+                try {
+                    val ok = prefs.spendDiamonds(cost)
+                    if (ok) {
+                        val updatedPass = _passState.value.copy(
+                            isPremiumUnlocked = true,
+                            vipBadgeUnlocked = true,
+                            statusMessage = "GyanNexa Carrom Pass Unlocked!",
+                            statusIsError = false,
+                        )
+                        _passState.value = updatedPass
+                        metaPrefs.savePassState(updatedPass)
+                        val newGems = (_stats.value.gems - cost).coerceAtLeast(0)
+                        metaPrefs.mirrorCurrencies(_stats.value.coins, newGems)
+                        sound.playWin()
+                    } else {
+                        _passState.update {
+                            it.copy(
+                                statusMessage = "You need 500 Diamonds to unlock the Premium Pass!",
+                                statusIsError = true,
+                            )
+                        }
+                    }
+                } catch (e: Throwable) {
+                    e.printStackTrace()
+                }
+            }
+        } catch (e: Throwable) {
+            e.printStackTrace()
+        }
+    }
+
+    fun claimFreePassTier(tierNumber: Int) {
+        try {
+            val tier = CarromPassCatalog.tiers.firstOrNull { it.tier == tierNumber } ?: return
+            val state = _passState.value
+            if (state.passXp < tier.requiredXp || state.claimedFreeTiers.contains(tierNumber)) return
+            val reward = tier.freeReward
+            viewModelScope.launch {
+                try {
+                    if (reward.coins > 0 || reward.diamonds > 0) {
+                        prefs.addCoinsAndGems(reward.coins, reward.diamonds)
+                    }
+                    val updated = _passState.value.copy(
+                        claimedFreeTiers = _passState.value.claimedFreeTiers + tierNumber,
+                        statusMessage = "Claimed Tier $tierNumber Free: ${reward.title}!",
+                        statusIsError = false,
+                    )
+                    _passState.value = updated
+                    metaPrefs.savePassState(updated)
+                    sound.playQueen()
+                } catch (e: Throwable) {
+                    e.printStackTrace()
+                }
+            }
+        } catch (e: Throwable) {
+            e.printStackTrace()
+        }
+    }
+
+    fun claimPremiumPassTier(tierNumber: Int) {
+        try {
+            val tier = CarromPassCatalog.tiers.firstOrNull { it.tier == tierNumber } ?: return
+            val state = _passState.value
+            if (!state.isPremiumUnlocked) {
+                _passState.update {
+                    it.copy(
+                        statusMessage = "Unlock Premium Pass (500 💎) to claim this reward!",
+                        statusIsError = true,
+                    )
+                }
+                return
+            }
+            if (state.passXp < tier.requiredXp || state.claimedPremiumTiers.contains(tierNumber)) return
+            val reward = tier.premiumReward
+            viewModelScope.launch {
+                try {
+                    if (reward.coins > 0 || reward.diamonds > 0) {
+                        prefs.addCoinsAndGems(reward.coins, reward.diamonds)
+                    }
+                    if (!reward.unlockStrikerId.isNullOrBlank()) {
+                        prefs.unlockStrikerFree(reward.unlockStrikerId)
+                        metaPrefs.addUnlockedStrikerId(reward.unlockStrikerId)
+                    }
+                    if (!reward.cosmeticId.isNullOrBlank()) {
+                        metaPrefs.addUnlockedCosmetic(reward.cosmeticId)
+                    }
+                    val updated = _passState.value.copy(
+                        claimedPremiumTiers = _passState.value.claimedPremiumTiers + tierNumber,
+                        vipBadgeUnlocked = _passState.value.vipBadgeUnlocked || reward.isVipBadge,
+                        statusMessage = "Claimed Tier $tierNumber Premium: ${reward.title}!",
+                        statusIsError = false,
+                    )
+                    _passState.value = updated
+                    metaPrefs.savePassState(updated)
+                    sound.playWin()
+                } catch (e: Throwable) {
+                    e.printStackTrace()
+                }
+            }
+        } catch (e: Throwable) {
+            e.printStackTrace()
         }
     }
 
@@ -627,7 +835,7 @@ class CarromViewModel(
             dirX = room.lastDirX.toFloat(),
             dirY = room.lastDirY.toFloat(),
             powerFraction = room.lastPower.toFloat(),
-            powerBonus = 0.08f,
+            powerBonus = 0.20f,
         )
         turnPocketedCoins.clear()
         sound.playLaunch(room.lastPower.toFloat())
@@ -814,10 +1022,51 @@ class CarromViewModel(
     }
 
     fun unlockOrEquipStriker(id: String) {
-        val skin = StrikerCatalog.byId(id)
-        viewModelScope.launch {
-            val ok = prefs.unlockAndEquipStriker(skin.id, skin.price)
-            if (ok) sound.playQueen() else sound.playFoul()
+        try {
+            val skin = StrikerCatalog.byId(id)
+            val alreadyUnlocked = _stats.value.unlockedStrikerIds.contains(skin.id)
+            viewModelScope.launch {
+                try {
+                    val ok = when {
+                        alreadyUnlocked -> {
+                            metaPrefs.saveEquippedStrikerId(skin.id)
+                            prefs.unlockAndEquipStriker(skin.id, 0)
+                            true
+                        }
+                        skin.diamondPrice > 0 -> {
+                            val unlocked = prefs.unlockAndEquipStrikerWithDiamonds(skin.id, skin.diamondPrice)
+                            if (unlocked) {
+                                metaPrefs.addUnlockedStrikerId(skin.id)
+                                metaPrefs.saveEquippedStrikerId(skin.id)
+                            }
+                            unlocked
+                        }
+                        else -> {
+                            val unlocked = prefs.unlockAndEquipStriker(skin.id, skin.price)
+                            if (unlocked) {
+                                metaPrefs.addUnlockedStrikerId(skin.id)
+                                metaPrefs.saveEquippedStrikerId(skin.id)
+                            }
+                            unlocked
+                        }
+                    }
+                    if (ok) {
+                        _stats.update { cur ->
+                            cur.copy(
+                                selectedStrikerId = skin.id,
+                                unlockedStrikerIds = cur.unlockedStrikerIds + skin.id,
+                            )
+                        }
+                        sound.playQueen()
+                    } else {
+                        sound.playFoul()
+                    }
+                } catch (e: Throwable) {
+                    e.printStackTrace()
+                }
+            }
+        } catch (e: Throwable) {
+            e.printStackTrace()
         }
     }
 
@@ -1128,7 +1377,7 @@ class CarromViewModel(
             dirX = dirX,
             dirY = dirY,
             powerFraction = power,
-            powerBonus = if (state.mode == GameMode.ONLINE_MULTIPLAYER) 0.08f else activeSkin.powerBonus,
+            powerBonus = if (state.mode == GameMode.ONLINE_MULTIPLAYER) 0.20f else activeSkin.powerBonus,
         )
         sound.playLaunch(power)
         _match.update {
@@ -1487,6 +1736,7 @@ class CarromViewModel(
                 }
             }
             sound.playWin()
+            addPassXp(if (iWon) 60 else 25)
             viewModelScope.launch {
                 prefs.recordMatchResult(won = iWon, rewardCoins = reward)
             }
