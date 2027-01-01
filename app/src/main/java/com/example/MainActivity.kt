@@ -83,8 +83,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         try {
-            val oldHandler = Thread.getDefaultUncaughtExceptionHandler()
-            Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            Thread.setDefaultUncaughtExceptionHandler { _, throwable ->
                 try {
                     throwable.printStackTrace()
                     android.os.Handler(android.os.Looper.getMainLooper()).post {
@@ -98,11 +97,9 @@ class MainActivity : ComponentActivity() {
                             e.printStackTrace()
                         }
                     }
-                    android.os.SystemClock.sleep(1500L)
                 } catch (e: Throwable) {
                     e.printStackTrace()
                 }
-                oldHandler?.uncaughtException(thread, throwable)
             }
         } catch (e: Throwable) {
             e.printStackTrace()
@@ -183,15 +180,28 @@ private fun AppContent(
         )
     }
 
+    val guestPlayerId = remember(sessionPrefs) {
+        try {
+            val existing = sessionPrefs?.getString("guest_player_id", null)
+            if (!existing.isNullOrBlank()) {
+                existing
+            } else {
+                val generated = "guest_" + java.util.UUID.randomUUID().toString()
+                sessionPrefs?.edit()
+                    ?.putString("guest_player_id", generated)
+                    ?.putBoolean(KEY_SESSION_ACTIVE, true)
+                    ?.putString(KEY_SESSION_PROVIDER, "guest")
+                    ?.apply()
+                generated
+            }
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            "local_guest"
+        }
+    }
+
     var hasActiveSession by remember {
-        mutableStateOf(
-            (try {
-                sessionPrefs?.getBoolean(KEY_SESSION_ACTIVE, false) == true
-            } catch (e: Throwable) {
-                e.printStackTrace()
-                false
-            }) || currentUser != null,
-        )
+        mutableStateOf(true)
     }
 
     fun persistSession(provider: String) {
@@ -248,48 +258,8 @@ private fun AppContent(
         }
     }
 
-    if (!hasActiveSession) {
-        AuthScreen(
-            onAuthSuccess = {
-                currentUser = try {
-                    Firebase.auth.currentUser
-                } catch (e: Throwable) {
-                    e.printStackTrace()
-                    null
-                }
-                persistSession("google")
-            },
-            onContinueAsGuest = {
-                try {
-                    val prefs = context.getSharedPreferences(SESSION_PREFS, Context.MODE_PRIVATE)
-                    var guestId = prefs.getString("guest_player_id", null)
-                    if (guestId.isNullOrBlank()) {
-                        guestId = "guest_" + java.util.UUID.randomUUID().toString()
-                        prefs.edit().putString("guest_player_id", guestId).apply()
-                    }
-                    try {
-                        Firebase.auth.signInAnonymously().addOnCompleteListener { _ ->
-                            currentUser = Firebase.auth.currentUser
-                        }
-                    } catch (e: Throwable) {
-                        e.printStackTrace()
-                    }
-                } catch (e: Throwable) {
-                    e.printStackTrace()
-                }
-                persistSession("guest")
-            },
-        )
-        return
-    }
-
     val user = currentUser
-    val uid = user?.uid ?: try {
-        val prefs = context.getSharedPreferences(SESSION_PREFS, Context.MODE_PRIVATE)
-        prefs.getString("guest_player_id", null) ?: "local_guest"
-    } catch (e: Throwable) {
-        "local_guest"
-    }
+    val uid = user?.uid ?: guestPlayerId
     val googleName = user?.displayName?.trim().orEmpty()
 
     key(uid) {
