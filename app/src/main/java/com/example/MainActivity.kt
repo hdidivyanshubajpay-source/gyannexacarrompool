@@ -82,6 +82,31 @@ class MainActivity : ComponentActivity() {
     private val pendingRoomCodeState = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        try {
+            val oldHandler = Thread.getDefaultUncaughtExceptionHandler()
+            Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+                try {
+                    throwable.printStackTrace()
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        try {
+                            android.widget.Toast.makeText(
+                                applicationContext,
+                                "Crash Prevented / Error: ${throwable.localizedMessage ?: throwable.message ?: "Unknown"}",
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
+                        } catch (e: Throwable) {
+                            e.printStackTrace()
+                        }
+                    }
+                    android.os.SystemClock.sleep(1500L)
+                } catch (e: Throwable) {
+                    e.printStackTrace()
+                }
+                oldHandler?.uncaughtException(thread, throwable)
+            }
+        } catch (e: Throwable) {
+            e.printStackTrace()
+        }
         super.onCreate(savedInstanceState)
         try {
             extractRoomCode(intent)

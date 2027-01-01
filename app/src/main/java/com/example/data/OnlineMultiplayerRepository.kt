@@ -83,33 +83,47 @@ class OnlineMultiplayerRepository(
     }
 
     fun observeOnlineCount(): Flow<Int> = flow {
-        val uid = requireUserId()
-        emitAll(
-            db.collection("presence")
-                .whereIn("status", listOf("LOBBY", "MATCHMAKING", "PLAYING"))
-                .snapshots()
-                .map { snapshot ->
-                    val nowSec = Timestamp.now().seconds
-                    val active = snapshot.toObjects(
-                        OnlinePresence::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
-                    ).count { p ->
-                        val ts = p.updatedAt?.seconds ?: nowSec
-                        nowSec - ts <= 180L
+        try {
+            val uid = requireUserId()
+            emitAll(
+                db.collection("presence")
+                    .whereIn("status", listOf("LOBBY", "MATCHMAKING", "PLAYING"))
+                    .snapshots()
+                    .map { snapshot ->
+                        try {
+                            val nowSec = Timestamp.now().seconds
+                            val active = snapshot.toObjects(
+                                OnlinePresence::class.java,
+                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                            ).count { p ->
+                                val ts = p.updatedAt?.seconds ?: nowSec
+                                nowSec - ts <= 180L
+                            }
+                            active.coerceIn(1, 500)
+                        } catch (e: Throwable) {
+                            e.printStackTrace()
+                            1
+                        }
                     }
-                    active.coerceIn(1, 500)
-                }
-                .catch { error ->
-                    val fsError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (fsError == null && error is CancellationException) throw error
-                    if (auth.currentUser?.uid == uid) {
-                        handleFirestoreError(fsError ?: error, OperationType.LIST, "presence")
+                    .catch { error ->
+                        try {
+                            val fsError = generateSequence(error) { it.cause }
+                                .filterIsInstance<FirebaseFirestoreException>()
+                                .firstOrNull()
+                            if (fsError == null && error is CancellationException) throw error
+                            if (auth.currentUser?.uid == uid) {
+                                handleFirestoreError(fsError ?: error, OperationType.LIST, "presence")
+                            }
+                        } catch (e: Throwable) {
+                            e.printStackTrace()
+                        }
+                        emit(1)
                     }
-                    emit(1)
-                }
-        )
+            )
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            emit(1)
+        }
     }
 
     // --- 2B. USERS PROFILE AUTO-CREATION & MERGE ---
