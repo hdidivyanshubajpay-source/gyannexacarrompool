@@ -61,14 +61,20 @@ class CarromViewModel(
     val currentUserId: String = "local_guest",
     private val initialGoogleName: String = "",
 ) : ViewModel() {
-    private val repo: OnlineMultiplayerRepository = onlineRepo ?: OnlineMultiplayerRepository(
-        try {
-            FirebaseFirestore.getInstance()
-        } catch (e: Throwable) {
-            FirebaseFirestore.getInstance()
-        },
-        currentUserId = currentUserId
-    )
+    private val repo: OnlineMultiplayerRepository by lazy {
+        onlineRepo ?: runCatching {
+            val db = try {
+                FirebaseFirestore.getInstance()
+            } catch (e: Throwable) {
+                e.printStackTrace()
+                FirebaseFirestore.getInstance()
+            }
+            OnlineMultiplayerRepository(db, currentUserId = currentUserId)
+        }.getOrElse {
+            it.printStackTrace()
+            OnlineMultiplayerRepository(FirebaseFirestore.getInstance(), currentUserId = currentUserId)
+        }
+    }
     private val prefs = GamePreferences(application)
     private val metaPrefs = PlayerMetaPrefs(application)
     val sound = SoundFeedback(application)

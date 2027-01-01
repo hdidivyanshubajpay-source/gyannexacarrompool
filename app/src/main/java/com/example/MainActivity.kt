@@ -235,6 +235,23 @@ private fun AppContent(
                 persistSession("google")
             },
             onContinueAsGuest = {
+                try {
+                    val prefs = context.getSharedPreferences(SESSION_PREFS, Context.MODE_PRIVATE)
+                    var guestId = prefs.getString("guest_player_id", null)
+                    if (guestId.isNullOrBlank()) {
+                        guestId = "guest_" + java.util.UUID.randomUUID().toString()
+                        prefs.edit().putString("guest_player_id", guestId).apply()
+                    }
+                    try {
+                        Firebase.auth.signInAnonymously().addOnCompleteListener { _ ->
+                            currentUser = Firebase.auth.currentUser
+                        }
+                    } catch (e: Throwable) {
+                        e.printStackTrace()
+                    }
+                } catch (e: Throwable) {
+                    e.printStackTrace()
+                }
                 persistSession("guest")
             },
         )
@@ -242,7 +259,12 @@ private fun AppContent(
     }
 
     val user = currentUser
-    val uid = user?.uid ?: "local_guest"
+    val uid = user?.uid ?: try {
+        val prefs = context.getSharedPreferences(SESSION_PREFS, Context.MODE_PRIVATE)
+        prefs.getString("guest_player_id", null) ?: "local_guest"
+    } catch (e: Throwable) {
+        "local_guest"
+    }
     val googleName = user?.displayName?.trim().orEmpty()
 
     key(uid) {
@@ -252,8 +274,12 @@ private fun AppContent(
                 initializer {
                     val app = checkNotNull(this[APPLICATION_KEY]) as Application
                     val repo = try {
-                        val databaseId = app.getString(R.string.firestore_database_id)
-                        val db = FirebaseFirestore.getInstance(databaseId)
+                        val databaseId = try { app.getString(R.string.firestore_database_id) } catch (e: Throwable) { "" }
+                        val db = if (databaseId.isNotBlank()) {
+                            try { FirebaseFirestore.getInstance(databaseId) } catch (e: Throwable) { FirebaseFirestore.getInstance() }
+                        } else {
+                            FirebaseFirestore.getInstance()
+                        }
                         OnlineMultiplayerRepository(db, currentUserId = uid)
                     } catch (e: Throwable) {
                         e.printStackTrace()

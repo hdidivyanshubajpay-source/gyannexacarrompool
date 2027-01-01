@@ -356,8 +356,16 @@ fun AuthScreen(
                         testTag = "play_as_guest_button",
                         enabled = !isGoogleLoading,
                         onClick = {
-                            AnalyticsHelper.logLogin(context, "guest")
-                            onContinueAsGuest()
+                            try {
+                                AnalyticsHelper.logLogin(context, "guest")
+                            } catch (e: Throwable) {
+                                e.printStackTrace()
+                            }
+                            try {
+                                onContinueAsGuest()
+                            } catch (e: Throwable) {
+                                e.printStackTrace()
+                            }
                         },
                     ) {
                         Icon(
