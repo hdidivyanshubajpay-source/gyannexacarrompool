@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.SoundFeedback
+import com.example.data.FirebaseInitHelper
 import com.example.data.GamePreferences
 import com.example.data.GameStrings
 import com.example.data.OnlineLobbyPhase
@@ -11,9 +12,6 @@ import com.example.data.OnlineLobbyUiState
 import com.example.data.OnlineMultiplayerRepository
 import com.example.data.OnlineRoom
 import com.example.data.PlayerMetaPrefs
-import com.google.firebase.FirebaseApp
-import com.google.firebase.FirebaseOptions
-import com.google.firebase.firestore.FirebaseFirestore
 import com.example.data.mapToDisc
 import com.example.engine.CarromBotAI
 import com.example.engine.CarromGeometry
@@ -69,62 +67,7 @@ class CarromViewModel(
 
     private val repo: OnlineMultiplayerRepository? by lazy {
         onlineRepo ?: try {
-            try {
-                if (FirebaseApp.getApps(appContext).isEmpty()) {
-                    val defaultApp = try {
-                        FirebaseApp.initializeApp(appContext)
-                    } catch (e: Throwable) {
-                        e.printStackTrace()
-                        null
-                    }
-                    if (defaultApp == null || FirebaseApp.getApps(appContext).isEmpty()) {
-                        fun resString(name: String): String {
-                            return try {
-                                val id = appContext.resources.getIdentifier(name, "string", appContext.packageName)
-                                if (id != 0) appContext.getString(id) else ""
-                            } catch (_: Throwable) {
-                                ""
-                            }
-                        }
-                        val appId = resString("google_app_id")
-                        val apiKey = resString("google_api_key")
-                        val projectId = resString("project_id")
-                        val storageBucket = resString("google_storage_bucket")
-                        val senderId = resString("gcm_defaultSenderId")
-                        val dbIdRes = resString("firestore_database_id")
-                        if (appId.isNotBlank() && apiKey.isNotBlank()) {
-                            val builder = FirebaseOptions.Builder()
-                                .setApplicationId(appId)
-                                .setApiKey(apiKey)
-                            if (projectId.isNotBlank()) builder.setProjectId(projectId)
-                            if (storageBucket.isNotBlank()) builder.setStorageBucket(storageBucket)
-                            if (senderId.isNotBlank()) builder.setGcmSenderId(senderId)
-                            if (dbIdRes.isNotBlank() && projectId.isNotBlank()) {
-                                builder.setDatabaseUrl("https://$projectId.firebaseio.com")
-                            }
-                            FirebaseApp.initializeApp(appContext, builder.build())
-                        }
-                    }
-                }
-            } catch (e: Throwable) {
-                e.printStackTrace()
-            }
-            val databaseId = try {
-                val id = appContext.resources.getIdentifier("firestore_database_id", "string", appContext.packageName)
-                if (id != 0) appContext.getString(id) else ""
-            } catch (e: Throwable) {
-                ""
-            }
-            val db = if (databaseId.isNotBlank()) {
-                try {
-                    FirebaseFirestore.getInstance(databaseId)
-                } catch (e: Throwable) {
-                    e.printStackTrace()
-                    FirebaseFirestore.getInstance()
-                }
-            } else {
-                FirebaseFirestore.getInstance()
-            }
+            val db = FirebaseInitHelper.ensureInitialized(appContext)
             OnlineMultiplayerRepository(db, currentUserId = currentUserId)
         } catch (e: Throwable) {
             e.printStackTrace()

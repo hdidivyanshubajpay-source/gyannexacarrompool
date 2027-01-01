@@ -48,6 +48,7 @@ import androidx.credentials.CredentialManager
 import com.example.analytics.AnalyticsHelper
 import com.example.auth.onGoogleSignInClicked
 import com.example.auth.signOutGoogle
+import com.example.data.FirebaseInitHelper
 import com.example.data.GameStrings
 import com.example.data.OnlineMultiplayerRepository
 import kotlinx.coroutines.launch
@@ -83,11 +84,8 @@ import com.example.ui.theme.LobbyCrimsonEdge
 import com.example.ui.theme.TopWoodDark
 import com.example.viewmodel.CarromViewModel
 import com.google.firebase.Firebase
-import com.google.firebase.FirebaseApp
-import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestore
 
 class MainActivity : ComponentActivity() {
     private val pendingRoomCodeState = mutableStateOf<String?>(null)
@@ -95,6 +93,11 @@ class MainActivity : ComponentActivity() {
     private var onCrashTextUpdated: ((String) -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        try {
+            FirebaseInitHelper.ensureInitialized(applicationContext ?: this)
+        } catch (e: Throwable) {
+            e.printStackTrace()
+        }
         try {
             Thread.setDefaultUncaughtExceptionHandler { _, throwable ->
                 try {
@@ -129,11 +132,6 @@ class MainActivity : ComponentActivity() {
             e.printStackTrace()
         }
         super.onCreate(savedInstanceState)
-        try {
-            ensureFirebaseInitialized(applicationContext)
-        } catch (e: Throwable) {
-            e.printStackTrace()
-        }
         try {
             extractRoomCode(intent)
         } catch (e: Throwable) {
@@ -206,51 +204,6 @@ class MainActivity : ComponentActivity() {
                 pendingRoomCodeState.value = code
             }
         }
-    }
-}
-
-private fun ensureFirebaseInitialized(context: Context) {
-    try {
-        val appCtx = context.applicationContext ?: context
-        if (FirebaseApp.getApps(appCtx).isNotEmpty()) return
-        val defaultApp = try {
-            FirebaseApp.initializeApp(appCtx)
-        } catch (e: Throwable) {
-            e.printStackTrace()
-            null
-        }
-        if (defaultApp != null && FirebaseApp.getApps(appCtx).isNotEmpty()) return
-
-        fun resString(name: String): String {
-            return try {
-                val id = appCtx.resources.getIdentifier(name, "string", appCtx.packageName)
-                if (id != 0) appCtx.getString(id) else ""
-            } catch (_: Throwable) {
-                ""
-            }
-        }
-
-        val appId = resString("google_app_id")
-        val apiKey = resString("google_api_key")
-        val projectId = resString("project_id")
-        val storageBucket = resString("google_storage_bucket")
-        val senderId = resString("gcm_defaultSenderId")
-        val databaseId = resString("firestore_database_id")
-
-        if (appId.isNotBlank() && apiKey.isNotBlank()) {
-            val builder = FirebaseOptions.Builder()
-                .setApplicationId(appId)
-                .setApiKey(apiKey)
-            if (projectId.isNotBlank()) builder.setProjectId(projectId)
-            if (storageBucket.isNotBlank()) builder.setStorageBucket(storageBucket)
-            if (senderId.isNotBlank()) builder.setGcmSenderId(senderId)
-            if (databaseId.isNotBlank() && projectId.isNotBlank()) {
-                builder.setDatabaseUrl("https://$projectId.firebaseio.com")
-            }
-            FirebaseApp.initializeApp(appCtx, builder.build())
-        }
-    } catch (e: Throwable) {
-        e.printStackTrace()
     }
 }
 
@@ -376,18 +329,7 @@ private fun AppContent(
                     initializer {
                         var repoError: String? = null
                         val repo = try {
-                            ensureFirebaseInitialized(app)
-                            val databaseId = try { app.getString(R.string.firestore_database_id) } catch (e: Throwable) { "" }
-                            val db = if (databaseId.isNotBlank()) {
-                                try {
-                                    FirebaseFirestore.getInstance(databaseId)
-                                } catch (e: Throwable) {
-                                    e.printStackTrace()
-                                    FirebaseFirestore.getInstance()
-                                }
-                            } else {
-                                FirebaseFirestore.getInstance()
-                            }
+                            val db = FirebaseInitHelper.ensureInitialized(app)
                             OnlineMultiplayerRepository(db, currentUserId = uid)
                         } catch (e: Throwable) {
                             e.printStackTrace()
