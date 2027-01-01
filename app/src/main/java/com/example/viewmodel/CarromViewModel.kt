@@ -1,11 +1,16 @@
 package com.example.viewmodel
 
 import android.app.Application
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.SoundFeedback
 import com.example.data.GamePreferences
 import com.example.data.GameStrings
+import com.example.data.OnlineLobbyPhase
+import com.example.data.OnlineLobbyUiState
+import com.example.data.OnlineMultiplayerRepository
+import com.example.data.OnlineRoom
+import com.example.data.mapToDisc
 import com.example.engine.CarromBotAI
 import com.example.engine.CarromGeometry
 import com.example.engine.CarromPhysics
@@ -22,11 +27,13 @@ import com.example.model.GameMatchState
 import com.example.model.GameMode
 import com.example.model.GameRoute
 import com.example.model.ImpactEffect
+import com.example.model.LeaderboardEntry
 import com.example.model.LobbyOverlay
 import com.example.model.PlayerStats
 import com.example.model.RuleStyle
 import com.example.model.StrikerCatalog
 import com.example.model.TurnPhase
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,7 +43,20 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.math.hypot
 
-class CarromViewModel(application: Application) : AndroidViewModel(application) {
+private data class PendingShotMeta(
+    val strikerX: Float,
+    val dirX: Float,
+    val dirY: Float,
+    val power: Float,
+    val shooter: Int,
+)
+
+class CarromViewModel(
+    application: Application,
+    private val onlineRepo: OnlineMultiplayerRepository,
+    val currentUserId: String,
+    private val initialGoogleName: String,
+) : ViewModel() {
     private val prefs = GamePreferences(application)
     val sound = SoundFeedback(application)
 
@@ -58,9 +78,32 @@ class CarromViewModel(application: Application) : AndroidViewModel(application) 
     private val _match = MutableStateFlow(GameMatchState())
     val match: StateFlow<GameMatchState> = _match.asStateFlow()
 
+    private val _onlineLobby = MutableStateFlow(OnlineLobbyUiState())
+    val onlineLobby: StateFlow<OnlineLobbyUiState> = _onlineLobby.asStateFlow()
+
+    private val _cloudLeaderboard = MutableStateFlow<List<LeaderboardEntry>>(emptyList())
+    val cloudLeaderboard: StateFlow<List<LeaderboardEntry>> = _cloudLeaderboard.asStateFlow()
+
+    private val _preferOnlineMode = MutableStateFlow(true)
+    val preferOnlineMode: StateFlow<Boolean> = _preferOnlineMode.asStateFlow()
+
     private var turnPocketedCoins = mutableListOf<CoinType>()
     private var effectIdCounter = 1L
     private var botJob: Job? = null
+    private var roomObserverJob: Job? = null
+    private var chatObserverJob: Job? = null
+    private var presenceJob: Job? = null
+    private var chatClearP1Job: Job? = null
+    private var chatClearP2Job: Job? = null
+
+    private var lastSyncedShotSeq = 0
+    private var lastChatSeenId: String? = null
+    private var pendingLocalOnlineShot: PendingShotMeta? = null
+    private var pendingAuthoritativeRoom: OnlineRoom? = null
+    private var onlineMatchStartedForRoom: String? = null
+    private var lastSyncedCoins = -1
+    private var lastSyncedWins = -1
+    private var currentPresenceStatus = "LOBBY"
 
     private val _pendingRuleForArena = MutableStateFlow(RuleStyle.DISC_POOL)
     val pendingRuleForArena: StateFlow<RuleStyle> = _pendingRuleForArena.asStateFlow()
@@ -73,9 +116,6 @@ class CarromViewModel(application: Application) : AndroidViewModel(application) 
 
     val recommendedAffordableArena: ArenaTable
         get() = ArenaCatalog.all.lastOrNull { _stats.value.coins >= it.entryFee } ?: ArenaCatalog.all.first()
-
-    private var chatClearP1Job: Job? = null
-    private var chatClearP2Job: Job? = null
 
     private val opponentPool = listOf(
         "Jack" to 23,
@@ -91,14 +131,76 @@ class CarromViewModel(application: Application) : AndroidViewModel(application) 
     init {
         viewModelScope.launch {
             prefs.statsFlow.collect { s ->
-                _stats.value = s
-                sound.soundEnabled = s.soundEnabled
-                sound.hapticsEnabled = s.hapticsEnabled
-                if (!s.guestLoggedIn && _overlay.value == LobbyOverlay.NONE) {
-                    _overlay.value = LobbyOverlay.GUEST_LOGIN
+                val effective = if (!s.guestLoggedIn && initialGoogleName.isNotBlank()) {
+                    prefs.saveGuestLogin(initialGoogleName.take(20))
+                    s.copy(guestName = initialGoogleName.take(20), guestLoggedIn = true)
+                } else {
+                    s
+                }
+                _stats.value = effective
+                sound.soundEnabled = effective.soundEnabled
+                sound.hapticsEnabled = effective.hapticsEnabled
+                if (effective.coins != lastSyncedCoins || effective.matchesWon != lastSyncedWins) {
+                    lastSyncedCoins = effective.coins
+                    lastSyncedWins = effective.matchesWon
+                    onlineRepo.syncLeaderboard(
+                        name = effective.guestName,
+                        level = effective.level,
+                        coins = effective.coins,
+                        wins = effective.matchesWon,
+                    )
                 }
             }
         }
+        startPresenceAndLeaderboardObservers()
+    }
+
+    private fun startPresenceAndLeaderboardObservers() {
+        presenceJob?.cancel()
+        presenceJob = viewModelScope.launch {
+            while (true) {
+                val s = _stats.value
+                onlineRepo.updatePresence(s.guestName, s.level, currentPresenceStatus)
+                delay(45_000L)
+            }
+        }
+        viewModelScope.launch {
+            onlineRepo.observeOnlineCount().collect { count ->
+                _onlineLobby.update { it.copy(onlineCount = count) }
+            }
+        }
+        viewModelScope.launch {
+            onlineRepo.observeLeaderboard().collect { list ->
+                val entries = list.mapIndexed { idx, row ->
+                    LeaderboardEntry(
+                        rank = idx + 1,
+                        name = row.name,
+                        level = row.level.toInt(),
+                        coins = row.coins,
+                        wins = row.wins.toInt(),
+                        isYou = row.userId == currentUserId,
+                    )
+                }
+                _cloudLeaderboard.value = entries
+            }
+        }
+    }
+
+    suspend fun cleanupBeforeSignOut() {
+        cancelOnlineWaitOrLeave()
+        onlineRepo.removePresence()
+    }
+
+    private fun updatePresenceStatus(status: String) {
+        currentPresenceStatus = status
+        viewModelScope.launch {
+            val s = _stats.value
+            onlineRepo.updatePresence(s.guestName, s.level, status)
+        }
+    }
+
+    fun setPreferOnlineMode(online: Boolean) {
+        _preferOnlineMode.value = online
     }
 
     fun saveGuestLogin(name: String) {
@@ -106,9 +208,465 @@ class CarromViewModel(application: Application) : AndroidViewModel(application) 
             prefs.saveGuestLogin(name)
             _overlay.value = LobbyOverlay.NONE
             sound.playQueen()
+            val s = _stats.value
+            onlineRepo.updatePresence(name, s.level, currentPresenceStatus)
+            onlineRepo.syncLeaderboard(name, s.level, s.coins, s.matchesWon)
         }
     }
 
+    // --- ONLINE CUSTOM ROOMS & MATCHMAKING ---
+    fun createCustomRoom(ruleStyle: RuleStyle, arena: ArenaTable = ArenaCatalog.byId(_stats.value.selectedArenaId)) {
+        if (_onlineLobby.value.isBusy) return
+        _onlineLobby.update {
+            it.copy(
+                phase = OnlineLobbyPhase.WAITING_CUSTOM_ROOM,
+                isPrivateRoom = true,
+                ruleStyle = ruleStyle,
+                arenaId = arena.id,
+                errorMessage = null,
+                statusMessage = "Creating room...",
+                isBusy = true,
+            )
+        }
+        _overlay.value = LobbyOverlay.ONLINE_WAIT
+        viewModelScope.launch {
+            val s = _stats.value
+            val result = onlineRepo.createRoom(
+                hostName = s.guestName,
+                hostLevel = s.level,
+                ruleStyle = ruleStyle,
+                arena = arena,
+                isPrivate = true,
+            )
+            result.onSuccess { room ->
+                updatePresenceStatus("MATCHMAKING")
+                _onlineLobby.update {
+                    it.copy(
+                        phase = OnlineLobbyPhase.WAITING_CUSTOM_ROOM,
+                        roomCode = room.roomCode,
+                        isPrivateRoom = true,
+                        ruleStyle = ruleStyle,
+                        arenaId = arena.id,
+                        statusMessage = "Share code ${room.roomCode} with your friend!",
+                        isBusy = false,
+                    )
+                }
+                startObservingRoom(room.roomCode, isPrivate = true, ruleStyle = ruleStyle, arena = arena)
+            }.onFailure { err ->
+                _onlineLobby.update {
+                    it.copy(
+                        phase = OnlineLobbyPhase.ERROR,
+                        errorMessage = err.localizedMessage ?: "Failed to create room.",
+                        isBusy = false,
+                    )
+                }
+            }
+        }
+    }
+
+    fun joinCustomRoom(code: String) {
+        val clean = code.trim().uppercase()
+        if (clean.length != 6) {
+            _onlineLobby.update {
+                it.copy(
+                    phase = OnlineLobbyPhase.ERROR,
+                    errorMessage = "Please enter a valid 6-character room code.",
+                )
+            }
+            _overlay.value = LobbyOverlay.ONLINE_WAIT
+            return
+        }
+        _onlineLobby.update {
+            it.copy(
+                phase = OnlineLobbyPhase.SEARCHING_MATCH,
+                roomCode = clean,
+                errorMessage = null,
+                statusMessage = "Joining room $clean...",
+                isBusy = true,
+            )
+        }
+        _overlay.value = LobbyOverlay.ONLINE_WAIT
+        viewModelScope.launch {
+            val s = _stats.value
+            val result = onlineRepo.joinRoomByCode(clean, s.guestName, s.level)
+            result.onSuccess { room ->
+                val arena = ArenaCatalog.byId(room.arenaId)
+                val rule = room.parsedRuleStyle()
+                _onlineLobby.update { it.copy(isBusy = false, roomCode = room.roomCode) }
+                if (room.status == "PLAYING") {
+                    startOnlineMatchFromRoom(room)
+                } else {
+                    startObservingRoom(room.roomCode, isPrivate = room.isPrivate, ruleStyle = rule, arena = arena)
+                }
+            }.onFailure { err ->
+                _onlineLobby.update {
+                    it.copy(
+                        phase = OnlineLobbyPhase.ERROR,
+                        errorMessage = err.localizedMessage ?: "Could not join room.",
+                        isBusy = false,
+                    )
+                }
+            }
+        }
+    }
+
+    fun startOnlineMatchmaking(arena: ArenaTable, ruleStyle: RuleStyle) {
+        if (_stats.value.coins < arena.entryFee) {
+            _pendingArenaNeeded.value = arena
+            _overlay.value = LobbyOverlay.INSUFFICIENT_COINS
+            return
+        }
+        _onlineLobby.update {
+            it.copy(
+                phase = OnlineLobbyPhase.SEARCHING_MATCH,
+                roomCode = "",
+                isPrivateRoom = false,
+                ruleStyle = ruleStyle,
+                arenaId = arena.id,
+                errorMessage = null,
+                statusMessage = "Finding real player for ${arena.name}...",
+                isBusy = true,
+            )
+        }
+        _overlay.value = LobbyOverlay.ONLINE_WAIT
+        updatePresenceStatus("MATCHMAKING")
+        viewModelScope.launch {
+            val s = _stats.value
+            val result = onlineRepo.findOrCreateMatchmakingRoom(
+                playerName = s.guestName,
+                playerLevel = s.level,
+                ruleStyle = ruleStyle,
+                arena = arena,
+            )
+            result.onSuccess { (room, joinedImmediately) ->
+                _onlineLobby.update {
+                    it.copy(
+                        roomCode = room.roomCode,
+                        isBusy = false,
+                        statusMessage = if (joinedImmediately) {
+                            "Opponent found! Starting match..."
+                        } else {
+                            "Waiting for real player on ${arena.name}..."
+                        },
+                    )
+                }
+                if (joinedImmediately && room.status == "PLAYING") {
+                    startOnlineMatchFromRoom(room)
+                } else {
+                    startObservingRoom(room.roomCode, isPrivate = false, ruleStyle = ruleStyle, arena = arena)
+                }
+            }.onFailure { err ->
+                _onlineLobby.update {
+                    it.copy(
+                        phase = OnlineLobbyPhase.ERROR,
+                        errorMessage = err.localizedMessage ?: "Matchmaking failed.",
+                        isBusy = false,
+                    )
+                }
+            }
+        }
+    }
+
+    fun switchWaitingToBotMatch() {
+        val state = _onlineLobby.value
+        val arena = ArenaCatalog.byId(state.arenaId)
+        val rule = state.ruleStyle
+        cancelOnlineWaitOrLeave()
+        enterArenaMatch(arena, rule)
+    }
+
+    fun cancelOnlineWaitOrLeave() {
+        val waitingCode = _onlineLobby.value.roomCode
+        val wasWaiting = _onlineLobby.value.phase == OnlineLobbyPhase.WAITING_CUSTOM_ROOM ||
+            _onlineLobby.value.phase == OnlineLobbyPhase.SEARCHING_MATCH
+        roomObserverJob?.cancel()
+        chatObserverJob?.cancel()
+        if (wasWaiting && waitingCode.isNotBlank() && _route.value != GameRoute.PLAYING) {
+            viewModelScope.launch {
+                onlineRepo.deleteWaitingRoom(waitingCode)
+            }
+        }
+        _onlineLobby.update {
+            it.copy(
+                phase = OnlineLobbyPhase.IDLE,
+                roomCode = "",
+                errorMessage = null,
+                statusMessage = "",
+                isBusy = false,
+            )
+        }
+        if (_overlay.value == LobbyOverlay.ONLINE_WAIT) {
+            _overlay.value = LobbyOverlay.NONE
+        }
+        updatePresenceStatus("LOBBY")
+    }
+
+    private fun startObservingRoom(
+        roomCode: String,
+        isPrivate: Boolean,
+        ruleStyle: RuleStyle,
+        arena: ArenaTable,
+    ) {
+        roomObserverJob?.cancel()
+        onlineMatchStartedForRoom = null
+        roomObserverJob = viewModelScope.launch {
+            try {
+                onlineRepo.observeRoom(roomCode).collect { room ->
+                    if (room == null) {
+                        if (_route.value == GameRoute.PLAYING && _match.value.onlineRoomCode == roomCode) {
+                            _match.update { it.copy(opponentLeft = true, phase = TurnPhase.MATCH_OVER, winner = it.myPlayerIndex) }
+                        } else if (_overlay.value == LobbyOverlay.ONLINE_WAIT) {
+                            _onlineLobby.update { it.copy(phase = OnlineLobbyPhase.IDLE, roomCode = "") }
+                            _overlay.value = LobbyOverlay.NONE
+                        }
+                        return@collect
+                    }
+
+                    if (room.status == "PLAYING" && onlineMatchStartedForRoom != room.roomCode) {
+                        startOnlineMatchFromRoom(room)
+                        return@collect
+                    }
+
+                    if (room.status == "ABANDONED" && _route.value == GameRoute.PLAYING && _match.value.onlineRoomCode == room.roomCode) {
+                        val me = _match.value.myPlayerIndex
+                        _match.update {
+                            it.copy(
+                                opponentLeft = true,
+                                phase = TurnPhase.MATCH_OVER,
+                                winner = me,
+                                lastRewardCoins = if (it.entryFee > 0) it.winReward else 250,
+                            )
+                        }
+                        return@collect
+                    }
+
+                    if (_route.value == GameRoute.PLAYING && _match.value.onlineRoomCode == room.roomCode) {
+                        handleIncomingOnlineRoomUpdate(room)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _onlineLobby.update {
+                    it.copy(
+                        phase = OnlineLobbyPhase.ERROR,
+                        errorMessage = e.localizedMessage ?: "Lost connection to room.",
+                        isBusy = false,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun startOnlineMatchFromRoom(room: OnlineRoom) {
+        onlineMatchStartedForRoom = room.roomCode
+        botJob?.cancel()
+        turnPocketedCoins.clear()
+        pendingLocalOnlineShot = null
+        pendingAuthoritativeRoom = null
+        lastSyncedShotSeq = room.shotSeq.toInt()
+        lastChatSeenId = null
+
+        val myIdx = if (room.hostId == currentUserId) 0 else 1
+        val ruleStyle = room.parsedRuleStyle()
+        val arena = ArenaCatalog.byId(room.arenaId)
+        val entryFee = room.entryFee.toInt()
+        val winReward = room.winReward.toInt()
+        val discs = room.discs.mapNotNull { mapToDisc(it) }
+            .ifEmpty { CarromPhysics.createInitialRack(includeQueen = ruleStyle != RuleStyle.DISC_POOL) }
+
+        if (entryFee > 0 && !room.isPrivate) {
+            viewModelScope.launch { prefs.spendCoins(entryFee) }
+        }
+        viewModelScope.launch {
+            prefs.setSelectedArena(arena.id)
+            prefs.setRuleStyle(ruleStyle)
+        }
+        updatePresenceStatus("PLAYING")
+
+        val oppName = if (myIdx == 0) room.guestName.ifBlank { "Opponent" } else room.hostName.ifBlank { "Host" }
+        val oppLevel = if (myIdx == 0) room.guestLevel.toInt().coerceAtLeast(1) else room.hostLevel.toInt().coerceAtLeast(1)
+        val currentTurn = room.currentTurn.toInt().coerceIn(0, 1)
+        val curY = CarromGeometry.baselineYForPlayer(currentTurn)
+        val safeDiscs = CarromPhysics.placeStriker(discs, currentTurn, 0.5f)
+
+        _overlay.value = LobbyOverlay.NONE
+        _onlineLobby.update { it.copy(phase = OnlineLobbyPhase.IDLE, errorMessage = null, isBusy = false) }
+        _match.value = GameMatchState(
+            mode = GameMode.ONLINE_MULTIPLAYER,
+            ruleStyle = ruleStyle,
+            arenaId = arena.id,
+            difficulty = arena.difficulty,
+            entryFee = entryFee,
+            winReward = winReward,
+            discs = safeDiscs,
+            currentPlayer = currentTurn,
+            phase = TurnPhase.AIMING,
+            strikerX = 0.5f,
+            isStrikerBlocked = !CarromGeometry.isStrikerPositionClear(safeDiscs, 0.5f, curY),
+            opponentName = oppName,
+            opponentLevel = oppLevel,
+            statusBanner = if (currentTurn == myIdx) strings().yourTurn else "$oppName's Turn",
+            onlineRoomCode = room.roomCode,
+            myPlayerIndex = myIdx,
+            onlineHostUid = room.hostId,
+            onlineGuestUid = room.guestId,
+        )
+        _route.value = GameRoute.PLAYING
+        sound.playQueen()
+
+        // Ensure room listener stays attached (needed for Guest joining immediately)
+        if (roomObserverJob?.isActive != true) {
+            startObservingRoom(room.roomCode, room.isPrivate, ruleStyle, arena)
+        }
+        startObservingChat(room.roomCode)
+    }
+
+    private fun startObservingChat(roomCode: String) {
+        chatObserverJob?.cancel()
+        chatObserverJob = viewModelScope.launch {
+            onlineRepo.observeChatMessages(roomCode).collect { messages ->
+                val historyPairs = messages.takeLast(12).map { msg ->
+                    (msg.senderId == currentUserId) to msg.text
+                }
+                _match.update { it.copy(chatHistory = historyPairs) }
+
+                val latest = messages.lastOrNull()
+                if (latest != null && latest.id != lastChatSeenId) {
+                    val isInitialLoad = lastChatSeenId == null
+                    lastChatSeenId = latest.id
+                    if (!isInitialLoad) {
+                        val isMe = latest.senderId == currentUserId
+                        if (isMe) {
+                            showP1Bubble(latest.text)
+                        } else {
+                            sound.playPocket()
+                            showP2Bubble(latest.text)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showP1Bubble(text: String) {
+        _match.update { it.copy(p1ChatBubble = text) }
+        chatClearP1Job?.cancel()
+        chatClearP1Job = viewModelScope.launch {
+            delay(3600L)
+            _match.update { if (it.p1ChatBubble == text) it.copy(p1ChatBubble = null) else it }
+        }
+    }
+
+    private fun showP2Bubble(text: String) {
+        _match.update { it.copy(p2ChatBubble = text) }
+        chatClearP2Job?.cancel()
+        chatClearP2Job = viewModelScope.launch {
+            delay(3600L)
+            _match.update { if (it.p2ChatBubble == text) it.copy(p2ChatBubble = null) else it }
+        }
+    }
+
+    private fun handleIncomingOnlineRoomUpdate(room: OnlineRoom) {
+        val state = _match.value
+        val incomingSeq = room.shotSeq.toInt()
+        if (incomingSeq <= lastSyncedShotSeq) return
+        val myIdx = state.myPlayerIndex
+        if (room.lastShooter.toInt() == myIdx) {
+            lastSyncedShotSeq = incomingSeq
+            return
+        }
+
+        lastSyncedShotSeq = incomingSeq
+        pendingAuthoritativeRoom = room
+
+        // If the shot jumped ahead or game already ended, apply immediately
+        if (state.phase == TurnPhase.MOVING || room.status == "FINISHED" || room.lastPower <= 0.01) {
+            applyAuthoritativeRoomState(room)
+            return
+        }
+
+        // Smoothly replay opponent's live shot!
+        val shooter = room.lastShooter.toInt().coerceIn(0, 1)
+        val positioned = CarromPhysics.placeStriker(state.discs, shooter, room.lastStrikerX.toFloat())
+        val launched = CarromPhysics.launchStriker(
+            discs = positioned,
+            dirX = room.lastDirX.toFloat(),
+            dirY = room.lastDirY.toFloat(),
+            powerFraction = room.lastPower.toFloat(),
+            powerBonus = 0.08f,
+        )
+        turnPocketedCoins.clear()
+        sound.playLaunch(room.lastPower.toFloat())
+        _match.update {
+            it.copy(
+                discs = launched,
+                currentPlayer = shooter,
+                phase = TurnPhase.MOVING,
+                isDraggingAim = false,
+                shotCount = it.shotCount + 1,
+                statusBanner = null,
+            )
+        }
+    }
+
+    private fun applyAuthoritativeRoomState(room: OnlineRoom) {
+        pendingAuthoritativeRoom = null
+        val state = _match.value
+        val myIdx = state.myPlayerIndex
+        val nextTurn = room.currentTurn.toInt().coerceIn(0, 1)
+        val nextY = CarromGeometry.baselineYForPlayer(nextTurn)
+        val discsRaw = room.discs.mapNotNull { mapToDisc(it) }
+        val baseDiscs = if (discsRaw.isNotEmpty()) discsRaw else state.discs
+        val nextDiscs = CarromPhysics.placeStriker(baseDiscs, nextTurn, 0.5f)
+        val isFinished = room.status == "FINISHED"
+        val winnerVal = if (room.winner.toInt() in -1..1) room.winner.toInt() else null
+
+        if (isFinished && winnerVal != null) {
+            val won = winnerVal == myIdx
+            val reward = when {
+                won -> room.winReward.toInt()
+                winnerVal == -1 -> room.entryFee.toInt()
+                else -> 0
+            }
+            sound.playWin()
+            viewModelScope.launch {
+                prefs.recordMatchResult(won = won, rewardCoins = reward)
+            }
+        }
+
+        _match.update {
+            it.copy(
+                discs = nextDiscs,
+                currentPlayer = nextTurn,
+                phase = if (isFinished) TurnPhase.MATCH_OVER else TurnPhase.AIMING,
+                p1Score = room.p1Score.toInt(),
+                p2Score = room.p2Score.toInt(),
+                p1WhiteCount = room.p1WhiteCount.toInt(),
+                p1BlackCount = room.p1BlackCount.toInt(),
+                p2WhiteCount = room.p2WhiteCount.toInt(),
+                p2BlackCount = room.p2BlackCount.toInt(),
+                p1HasQueen = room.p1HasQueen,
+                p2HasQueen = room.p2HasQueen,
+                pendingQueenPlayer = if (room.pendingQueenPlayer.toInt() in 0..1) room.pendingQueenPlayer.toInt() else null,
+                strikerX = 0.5f,
+                isStrikerBlocked = !CarromGeometry.isStrikerPositionClear(nextDiscs, 0.5f, nextY),
+                winner = winnerVal,
+                lastRewardCoins = if (isFinished) {
+                    if (winnerVal == myIdx) room.winReward.toInt()
+                    else if (winnerVal == -1) room.entryFee.toInt()
+                    else 0
+                } else it.lastRewardCoins,
+                statusBanner = when {
+                    isFinished -> null
+                    nextTurn == myIdx -> strings().yourTurn
+                    else -> "${it.opponentName}'s Turn"
+                },
+            )
+        }
+    }
+
+    // --- CHAT ---
     fun toggleChat(open: Boolean) {
         _match.update { it.copy(chatOpen = open) }
     }
@@ -116,6 +674,25 @@ class CarromViewModel(application: Application) : AndroidViewModel(application) 
     fun sendChatMessage(rawText: String) {
         val text = rawText.trim().take(60)
         if (text.isBlank()) return
+        val state = _match.value
+
+        if (state.mode == GameMode.ONLINE_MULTIPLAYER && state.onlineRoomCode != null) {
+            _match.update { it.copy(chatOpen = false) }
+            showP1Bubble(text)
+            sound.playPocket()
+            viewModelScope.launch {
+                onlineRepo.sendChatMessage(
+                    roomCode = state.onlineRoomCode,
+                    hostUid = state.onlineHostUid,
+                    guestUid = state.onlineGuestUid,
+                    senderName = _stats.value.guestName,
+                    text = text,
+                )
+            }
+            return
+        }
+
+        // Offline / Bot chat
         _match.update {
             it.copy(
                 p1ChatBubble = text,
@@ -124,13 +701,8 @@ class CarromViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
         sound.playPocket()
-        chatClearP1Job?.cancel()
-        chatClearP1Job = viewModelScope.launch {
-            delay(3600L)
-            _match.update { if (it.p1ChatBubble == text) it.copy(p1ChatBubble = null) else it }
-        }
-        // Friendly opponent reply when playing vs Bot
-        if (_match.value.mode == GameMode.VS_BOT) {
+        showP1Bubble(text)
+        if (state.mode == GameMode.VS_BOT) {
             val lower = text.lowercase()
             val reply = when {
                 lower.contains("hi") || lower.contains("hello") -> "Hey! Good luck!"
@@ -167,7 +739,11 @@ class CarromViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun closeOverlay() {
-        _overlay.value = LobbyOverlay.NONE
+        if (_overlay.value == LobbyOverlay.ONLINE_WAIT) {
+            cancelOnlineWaitOrLeave()
+        } else {
+            _overlay.value = LobbyOverlay.NONE
+        }
     }
 
     fun openArenaSelector(ruleStyle: RuleStyle) {
@@ -274,7 +850,11 @@ class CarromViewModel(application: Application) : AndroidViewModel(application) 
     fun confirmArenaEntry() {
         val pending = _pendingConfirmArena.value ?: return
         _pendingConfirmArena.value = null
-        enterArenaMatch(pending.first, pending.second)
+        if (_preferOnlineMode.value) {
+            startOnlineMatchmaking(pending.first, pending.second)
+        } else {
+            enterArenaMatch(pending.first, pending.second)
+        }
     }
 
     fun claimEmergencyRefillAndPlay(arena: ArenaTable, ruleStyle: RuleStyle) {
@@ -283,7 +863,8 @@ class CarromViewModel(application: Application) : AndroidViewModel(application) 
             _overlay.value = LobbyOverlay.NONE
             sound.playQueen()
             if (arena.entryFee <= 1000) {
-                enterArenaMatch(arena, ruleStyle)
+                if (_preferOnlineMode.value) startOnlineMatchmaking(arena, ruleStyle)
+                else enterArenaMatch(arena, ruleStyle)
             }
         }
     }
@@ -332,6 +913,10 @@ class CarromViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun launchMatchInternal(mode: GameMode, ruleStyle: RuleStyle, arena: ArenaTable) {
         botJob?.cancel()
+        roomObserverJob?.cancel()
+        chatObserverJob?.cancel()
+        pendingLocalOnlineShot = null
+        pendingAuthoritativeRoom = null
         turnPocketedCoins.clear()
         val includeQueen = ruleStyle != RuleStyle.DISC_POOL
         val rack = CarromPhysics.createInitialRack(includeQueen = includeQueen)
@@ -340,6 +925,7 @@ class CarromViewModel(application: Application) : AndroidViewModel(application) 
         val fee = if (mode == GameMode.VS_BOT) arena.entryFee else 0
         val winReward = if (mode == GameMode.VS_BOT) arena.winReward else 250
         val (oppName, oppLvl) = opponentPool.random()
+        updatePresenceStatus("PLAYING")
         _match.value = GameMatchState(
             mode = mode,
             ruleStyle = ruleStyle,
@@ -360,6 +946,7 @@ class CarromViewModel(application: Application) : AndroidViewModel(application) 
             statusBanner = if (mode == GameMode.PRACTICE) str.slideStrikerHint else null,
             opponentName = if (mode == GameMode.PASS_AND_PLAY) "Player 2" else oppName,
             opponentLevel = if (mode == GameMode.PASS_AND_PLAY) 1 else oppLvl,
+            myPlayerIndex = 0,
         )
         _route.value = GameRoute.PLAYING
     }
@@ -368,6 +955,10 @@ class CarromViewModel(application: Application) : AndroidViewModel(application) 
         val current = _match.value
         val arena = ArenaCatalog.byId(current.arenaId)
         when (current.mode) {
+            GameMode.ONLINE_MULTIPLAYER -> {
+                exitToLobby()
+                startOnlineMatchmaking(arena, current.ruleStyle)
+            }
             GameMode.VS_BOT -> enterArenaMatch(arena, current.ruleStyle)
             GameMode.PASS_AND_PLAY -> startPassAndPlay(current.ruleStyle)
             GameMode.PRACTICE -> startPractice(current.ruleStyle)
@@ -376,8 +967,24 @@ class CarromViewModel(application: Application) : AndroidViewModel(application) 
 
     fun exitToLobby() {
         botJob?.cancel()
-        _match.update { it.copy(paused = false, showRulesDialog = false, isDraggingAim = false) }
+        val current = _match.value
+        if (current.mode == GameMode.ONLINE_MULTIPLAYER &&
+            current.onlineRoomCode != null &&
+            current.phase != TurnPhase.MATCH_OVER
+        ) {
+            val winnerIfLeft = 1 - current.myPlayerIndex
+            viewModelScope.launch {
+                onlineRepo.abandonRoom(current.onlineRoomCode, winnerIfLeft)
+            }
+        }
+        roomObserverJob?.cancel()
+        chatObserverJob?.cancel()
+        pendingLocalOnlineShot = null
+        pendingAuthoritativeRoom = null
+        onlineMatchStartedForRoom = null
+        _match.update { it.copy(paused = false, showRulesDialog = false, isDraggingAim = false, onlineRoomCode = null) }
         _route.value = GameRoute.LOBBY
+        updatePresenceStatus("LOBBY")
     }
 
     fun togglePause(show: Boolean) {
@@ -388,9 +995,16 @@ class CarromViewModel(application: Application) : AndroidViewModel(application) 
         _match.update { it.copy(showRulesDialog = show) }
     }
 
+    private fun isLocalPlayerTurn(state: GameMatchState): Boolean =
+        when (state.mode) {
+            GameMode.ONLINE_MULTIPLAYER -> state.currentPlayer == state.myPlayerIndex
+            GameMode.VS_BOT -> state.currentPlayer == 0
+            GameMode.PASS_AND_PLAY, GameMode.PRACTICE -> true
+        }
+
     fun setStrikerBaselineX(normalizedX: Float) {
         _match.update { state ->
-            if (state.phase != TurnPhase.AIMING || state.paused) return@update state
+            if (state.phase != TurnPhase.AIMING || state.paused || !isLocalPlayerTurn(state)) return@update state
             val clamped = normalizedX.coerceIn(CarromGeometry.STRIKER_MIN_X, CarromGeometry.STRIKER_MAX_X)
             val y = CarromGeometry.baselineYForPlayer(state.currentPlayer)
             val blocked = !CarromGeometry.isStrikerPositionClear(state.discs, clamped, y)
@@ -404,7 +1018,9 @@ class CarromViewModel(application: Application) : AndroidViewModel(application) 
 
     fun beginAimDrag(boardX: Float, boardY: Float) {
         _match.update { state ->
-            if (state.phase != TurnPhase.AIMING || state.paused || state.isStrikerBlocked) return@update state
+            if (state.phase != TurnPhase.AIMING || state.paused || state.isStrikerBlocked || !isLocalPlayerTurn(state)) {
+                return@update state
+            }
             val striker = state.discs.firstOrNull { it.type == CoinType.STRIKER } ?: return@update state
             if (hypot(boardX - striker.x, boardY - striker.y) > 0.14f) return@update state
             state.copy(
@@ -450,6 +1066,15 @@ class CarromViewModel(application: Application) : AndroidViewModel(application) 
         val power = ((pullDist - CarromGeometry.CANCEL_PULL_DISTANCE) /
             (CarromGeometry.MAX_PULL_DISTANCE - CarromGeometry.CANCEL_PULL_DISTANCE))
             .coerceIn(0.08f, 1f)
+        if (state.mode == GameMode.ONLINE_MULTIPLAYER) {
+            pendingLocalOnlineShot = PendingShotMeta(
+                strikerX = state.aimStartX,
+                dirX = pullDx,
+                dirY = pullDy,
+                power = power,
+                shooter = state.myPlayerIndex,
+            )
+        }
         fireShot(pullDx, pullDy, power)
     }
 
@@ -459,7 +1084,7 @@ class CarromViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun fireShot(dirX: Float, dirY: Float, power: Float) {
         val state = _match.value
-        val activeSkin = if (state.currentPlayer == 0) {
+        val activeSkin = if (state.currentPlayer == state.myPlayerIndex) {
             StrikerCatalog.byId(_stats.value.selectedStrikerId)
         } else {
             StrikerCatalog.byId("royal_compass")
@@ -470,7 +1095,7 @@ class CarromViewModel(application: Application) : AndroidViewModel(application) 
             dirX = dirX,
             dirY = dirY,
             powerFraction = power,
-            powerBonus = activeSkin.powerBonus,
+            powerBonus = if (state.mode == GameMode.ONLINE_MULTIPLAYER) 0.08f else activeSkin.powerBonus,
         )
         sound.playLaunch(power)
         _match.update {
@@ -605,7 +1230,13 @@ class CarromViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         if (!step.anyMoving) {
-            resolveTurnEnd()
+            val authRoom = pendingAuthoritativeRoom
+            if (state.mode == GameMode.ONLINE_MULTIPLAYER && authRoom != null) {
+                turnPocketedCoins.clear()
+                applyAuthoritativeRoomState(authRoom)
+            } else {
+                resolveTurnEnd()
+            }
         }
     }
 
@@ -657,7 +1288,6 @@ class CarromViewModel(application: Application) : AndroidViewModel(application) 
             if (player == 0) p1Score += whites * 10 else p2Score += blacks * 10
         }
 
-        // Queen & Cover rules (only active in Carrom & Freestyle)
         if (state.ruleStyle != RuleStyle.DISC_POOL) {
             if (queenPocketedThisTurn) {
                 if (fouled) {
@@ -667,10 +1297,11 @@ class CarromViewModel(application: Application) : AndroidViewModel(application) 
                     if (player == 0) {
                         p1Queen = true
                         p1Score += 50
-                        earnedQueenForStats = true
+                        if (state.myPlayerIndex == 0) earnedQueenForStats = true
                     } else {
                         p2Queen = true
                         p2Score += 50
+                        if (state.myPlayerIndex == 1) earnedQueenForStats = true
                     }
                     pendingQueen = null
                     banner = str.queenCovered
@@ -683,10 +1314,11 @@ class CarromViewModel(application: Application) : AndroidViewModel(application) 
                     if (player == 0) {
                         p1Queen = true
                         p1Score += 50
-                        earnedQueenForStats = true
+                        if (state.myPlayerIndex == 0) earnedQueenForStats = true
                     } else {
                         p2Queen = true
                         p2Score += 50
+                        if (state.myPlayerIndex == 1) earnedQueenForStats = true
                     }
                     pendingQueen = null
                     banner = str.queenCovered
@@ -705,18 +1337,19 @@ class CarromViewModel(application: Application) : AndroidViewModel(application) 
                     p1White--
                     discs = CarromPhysics.returnCoinToCenter(discs, CoinType.WHITE)
                 }
-                newStreak = 0
+                if (state.myPlayerIndex == 0) newStreak = 0
             } else {
                 p2Score = (p2Score - 10).coerceAtLeast(0)
                 if (state.ruleStyle != RuleStyle.FREESTYLE && p2Black > 0) {
                     p2Black--
                     discs = CarromPhysics.returnCoinToCenter(discs, CoinType.BLACK)
                 }
+                if (state.myPlayerIndex == 1) newStreak = 0
             }
             banner = str.foulLabel
         }
 
-        if (player == 0 && nonStrikerCoins.isNotEmpty()) {
+        if (player == state.myPlayerIndex && nonStrikerCoins.isNotEmpty()) {
             newStreak += nonStrikerCoins.size
             viewModelScope.launch {
                 prefs.recordPocket(
@@ -725,7 +1358,7 @@ class CarromViewModel(application: Application) : AndroidViewModel(application) 
                     streak = newStreak,
                 )
             }
-        } else if (player == 0 && !queenPocketedThisTurn) {
+        } else if (player == state.myPlayerIndex && !queenPocketedThisTurn) {
             newStreak = 0
         }
 
@@ -740,6 +1373,9 @@ class CarromViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
 
+        val shotMeta = pendingLocalOnlineShot
+        pendingLocalOnlineShot = null
+
         if (isMatchOver) {
             val winner = when (state.mode) {
                 GameMode.PRACTICE -> 0
@@ -752,20 +1388,56 @@ class CarromViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
             val arena = ArenaCatalog.byId(state.arenaId)
-            val consolation = if (winner == 1 && state.mode == GameMode.VS_BOT) {
+            val iWon = winner == state.myPlayerIndex
+            val consolation = if (winner != state.myPlayerIndex && winner != -1 && state.mode == GameMode.VS_BOT) {
                 (arena.entryFee * 0.25f).toInt().coerceAtLeast(100)
             } else 0
             val reward = when (state.mode) {
                 GameMode.PRACTICE -> 250
+                GameMode.ONLINE_MULTIPLAYER -> when {
+                    iWon -> state.winReward
+                    winner == -1 -> state.entryFee
+                    else -> 0
+                }
                 GameMode.VS_BOT -> when (winner) {
-                    0 -> arena.winReward // DOUBLE coin reward (2x entry fee)!
-                    -1 -> arena.entryFee // Full refund on draw
-                    else -> consolation  // Smooth 25% comeback bonus on loss
+                    0 -> arena.winReward
+                    -1 -> arena.entryFee
+                    else -> consolation
                 }
                 GameMode.PASS_AND_PLAY -> 200
             }
+
+            if (state.mode == GameMode.ONLINE_MULTIPLAYER && state.onlineRoomCode != null && shotMeta != null) {
+                val nextSeq = lastSyncedShotSeq + 1
+                lastSyncedShotSeq = nextSeq
+                viewModelScope.launch {
+                    onlineRepo.publishShotAndState(
+                        roomCode = state.onlineRoomCode,
+                        shotSeq = nextSeq,
+                        lastShooter = shotMeta.shooter,
+                        lastStrikerX = shotMeta.strikerX,
+                        lastDirX = shotMeta.dirX,
+                        lastDirY = shotMeta.dirY,
+                        lastPower = shotMeta.power,
+                        currentTurn = player,
+                        p1Score = p1Score,
+                        p2Score = p2Score,
+                        p1WhiteCount = p1White,
+                        p1BlackCount = p1Black,
+                        p2WhiteCount = p2White,
+                        p2BlackCount = p2Black,
+                        p1HasQueen = p1Queen,
+                        p2HasQueen = p2Queen,
+                        pendingQueenPlayer = pendingQueen,
+                        winner = winner,
+                        status = "FINISHED",
+                        discs = discs,
+                    )
+                }
+            }
+
             var chestEarned: ChestTier? = null
-            if (winner == 0 && state.mode == GameMode.VS_BOT) {
+            if (iWon && (state.mode == GameMode.VS_BOT || state.mode == GameMode.ONLINE_MULTIPLAYER)) {
                 chestEarned = when {
                     arena.entryFee >= 100_000 -> ChestTier.GOLD
                     arena.entryFee >= 5_000 -> ChestTier.SILVER
@@ -783,7 +1455,7 @@ class CarromViewModel(application: Application) : AndroidViewModel(application) 
             }
             sound.playWin()
             viewModelScope.launch {
-                prefs.recordMatchResult(won = winner == 0, rewardCoins = reward)
+                prefs.recordMatchResult(won = iWon, rewardCoins = reward)
             }
             _match.update {
                 it.copy(
@@ -825,8 +1497,38 @@ class CarromViewModel(application: Application) : AndroidViewModel(application) 
             earnedBonusTurn && state.mode != GameMode.PRACTICE -> str.bonusTurn
             nextPhase == TurnPhase.BOT_THINKING -> str.botThinking
             state.mode == GameMode.PRACTICE -> null
+            state.mode == GameMode.ONLINE_MULTIPLAYER -> if (nextPlayer == state.myPlayerIndex) str.yourTurn else "${state.opponentName}'s Turn"
             nextPlayer == 0 -> str.yourTurn
             else -> str.p2Turn
+        }
+
+        if (state.mode == GameMode.ONLINE_MULTIPLAYER && state.onlineRoomCode != null && shotMeta != null) {
+            val nextSeq = lastSyncedShotSeq + 1
+            lastSyncedShotSeq = nextSeq
+            viewModelScope.launch {
+                onlineRepo.publishShotAndState(
+                    roomCode = state.onlineRoomCode,
+                    shotSeq = nextSeq,
+                    lastShooter = shotMeta.shooter,
+                    lastStrikerX = shotMeta.strikerX,
+                    lastDirX = shotMeta.dirX,
+                    lastDirY = shotMeta.dirY,
+                    lastPower = shotMeta.power,
+                    currentTurn = nextPlayer,
+                    p1Score = p1Score,
+                    p2Score = p2Score,
+                    p1WhiteCount = p1White,
+                    p1BlackCount = p1Black,
+                    p2WhiteCount = p2White,
+                    p2BlackCount = p2Black,
+                    p1HasQueen = p1Queen,
+                    p2HasQueen = p2Queen,
+                    pendingQueenPlayer = pendingQueen,
+                    winner = null,
+                    status = "PLAYING",
+                    discs = nextDiscs,
+                )
+            }
         }
 
         _match.update {

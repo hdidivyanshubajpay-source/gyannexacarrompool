@@ -35,6 +35,7 @@ import com.example.model.BoardTheme
 import com.example.model.CoinType
 import com.example.model.Disc
 import com.example.model.GameMatchState
+import com.example.model.GameMode
 import com.example.model.StrikerCatalog
 import com.example.model.StrikerSkin
 import com.example.model.TurnPhase
@@ -80,13 +81,16 @@ fun CarromBoardCanvas(
     )
 
     val botStriker = StrikerCatalog.byId("royal_compass")
+    val flipView = state.mode == GameMode.ONLINE_MULTIPLAYER && state.myPlayerIndex == 1
+    val canInteract = state.phase == TurnPhase.AIMING && !state.paused &&
+        (state.mode != GameMode.ONLINE_MULTIPLAYER || state.currentPlayer == state.myPlayerIndex)
 
     Canvas(
         modifier = modifier
             .fillMaxWidth()
             .aspectRatio(1f)
-            .pointerInput(state.phase, state.paused, state.currentPlayer, state.isStrikerBlocked) {
-                if (state.phase != TurnPhase.AIMING || state.paused) return@pointerInput
+            .pointerInput(state.phase, state.paused, state.currentPlayer, state.isStrikerBlocked, flipView, canInteract) {
+                if (!canInteract) return@pointerInput
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val totalSize = size.width.toFloat().coerceAtLeast(1f)
@@ -94,9 +98,9 @@ fun CarromBoardCanvas(
                     val playSize = (totalSize - pad * 2f).coerceAtLeast(1f)
 
                     fun toBoard(offset: Offset): Pair<Float, Float> {
-                        val bx = (offset.x - pad) / playSize
-                        val by = (offset.y - pad) / playSize
-                        return bx to by
+                        val rawX = (offset.x - pad) / playSize
+                        val rawY = (offset.y - pad) / playSize
+                        return if (flipView) (1f - rawX) to (1f - rawY) else rawX to rawY
                     }
 
                     val (bx, by) = toBoard(down.position)
@@ -143,8 +147,11 @@ fun CarromBoardCanvas(
         val playSize = total - pad * 2f
         val boardTopLeft = Offset(originX + pad, originY + pad)
 
-        fun toScreen(bx: Float, by: Float): Offset =
-            Offset(boardTopLeft.x + bx * playSize, boardTopLeft.y + by * playSize)
+        fun toScreen(bx: Float, by: Float): Offset {
+            val dx = if (flipView) 1f - bx else bx
+            val dy = if (flipView) 1f - by else by
+            return Offset(boardTopLeft.x + dx * playSize, boardTopLeft.y + dy * playSize)
+        }
 
         // 1. Outer arena-themed hardwood frame & brass corner caps
         drawBoardFrame(originX, originY, total, pad, boardTheme)
@@ -211,9 +218,11 @@ fun CarromBoardCanvas(
                 )
 
                 // Tapered fiery orange-yellow aim arrow pointing forward
-                val dirLen = hypot(pullDx, pullDy).coerceAtLeast(1e-4f)
-                val ux = pullDx / dirLen
-                val uy = pullDy / dirLen
+                val ddx = if (flipView) -pullDx else pullDx
+                val ddy = if (flipView) -pullDy else pullDy
+                val dirLen = hypot(ddx, ddy).coerceAtLeast(1e-4f)
+                val ux = ddx / dirLen
+                val uy = ddy / dirLen
                 val arrowLen = (0.09f + powerFraction * 0.19f) * playSize
                 val perpX = -uy
                 val perpY = ux
@@ -245,7 +254,7 @@ fun CarromBoardCanvas(
                 drawPath(headPath, color = powerColor)
 
                 if (showGuide) {
-                    val activeAimBonus = if (state.currentPlayer == 0) equippedStriker.aimBonus else 0.12f
+                    val activeAimBonus = if (state.currentPlayer == state.myPlayerIndex) equippedStriker.aimBonus else 0.12f
                     val guideMaxLen = 0.56f + activeAimBonus * 0.85f
                     val pred = CarromPhysics.predictAim(
                         discs = state.discs,
@@ -320,7 +329,7 @@ fun CarromBoardCanvas(
             val radius = d.radius * playSize * scale
 
             if (d.type == CoinType.STRIKER) {
-                val skin = if (state.currentPlayer == 0) equippedStriker else botStriker
+                val skin = if (state.currentPlayer == state.myPlayerIndex) equippedStriker else botStriker
                 drawStrikerDisc(center, radius, skin)
                 if (state.isStrikerBlocked && state.phase == TurnPhase.AIMING) {
                     drawCircle(

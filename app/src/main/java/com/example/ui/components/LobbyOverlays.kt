@@ -135,25 +135,22 @@ private fun WoodDialogShell(
 @Composable
 fun LeaderboardDialog(
     stats: PlayerStats,
+    cloudEntries: List<LeaderboardEntry>,
     onDismiss: () -> Unit,
 ) {
-    val entries = remember(stats.coins, stats.matchesWon) {
-        val raw = mutableListOf(
-            LeaderboardEntry(0, "Vikram_Pro", 42, 4_850_000L, 312),
-            LeaderboardEntry(0, "AnanyaQueen", 38, 3_420_000L, 265),
-            LeaderboardEntry(0, "RohanStrike99", 35, 2_190_000L, 210),
-            LeaderboardEntry(0, "Karan_King", 29, 1_520_000L, 168),
-            LeaderboardEntry(0, "PriyaCarrom", 24, 980_000L, 134),
-            LeaderboardEntry(0, "Dev_Master", 19, 410_000L, 96),
-            LeaderboardEntry(0, "Aarav_Disc", 14, 125_000L, 54),
-            LeaderboardEntry(0, stats.guestName, stats.level, stats.coins.toLong(), stats.matchesWon, isYou = true),
-        )
-        raw.sortedByDescending { it.coins }.mapIndexed { idx, e -> e.copy(rank = idx + 1) }
+    val entries = remember(cloudEntries, stats.coins, stats.matchesWon, stats.guestName, stats.level) {
+        if (cloudEntries.isNotEmpty()) {
+            cloudEntries
+        } else {
+            listOf(
+                LeaderboardEntry(1, stats.guestName, stats.level, stats.coins.toLong(), stats.matchesWon, isYou = true)
+            )
+        }
     }
 
-    WoodDialogShell(title = "Leaderboards", onDismiss = onDismiss) {
+    WoodDialogShell(title = "Cloud Leaderboard", onDismiss = onDismiss) {
         Text(
-            text = "Ends in: 2d 22h 15m • Top players by Coins",
+            text = "LIVE synced rankings • Real players by Coins",
             fontSize = 12.sp,
             color = ParchmentMuted,
         )
@@ -164,7 +161,7 @@ fun LeaderboardDialog(
                 .heightIn(max = 360.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(entries, key = { it.name }) { entry ->
+            items(entries, key = { "${it.rank}_${it.name}" }) { entry ->
                 val rankColor = when (entry.rank) {
                     1 -> Color(0xFFFFD700)
                     2 -> Color(0xFFC0C0C0)

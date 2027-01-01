@@ -1,0 +1,111 @@
+{
+  "entities": {
+    "Presence": {
+      "title": "Online Player Presence",
+      "description": "Tracks live online players in the GyanNexa Carrom Pool lobby (non-PII public game status).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Authenticated Firebase UID matching the document ID." },
+        "name": { "type": "string", "description": "Public player display name (1-32 chars)." },
+        "level": { "type": "integer", "description": "Player level (1-999)." },
+        "status": { "type": "string", "enum": ["LOBBY", "MATCHMAKING", "PLAYING"] },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "name", "level", "status", "updatedAt"]
+    },
+    "LeaderboardPlayer": {
+      "title": "Leaderboard Entry",
+      "description": "Cloud-synced public player ranking entry by coins and wins (no PII).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Authenticated Firebase UID matching the document ID." },
+        "name": { "type": "string", "description": "Public player display name (1-32 chars)." },
+        "level": { "type": "integer", "description": "Player level (1-999)." },
+        "coins": { "type": "integer", "description": "Total player coin balance." },
+        "wins": { "type": "integer", "description": "Total matches won." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "name", "level", "coins", "wins", "updatedAt"]
+    },
+    "GameRoom": {
+      "title": "Online Multiplayer Room",
+      "description": "Live custom room or matchmaking game state shared between two authenticated players.",
+      "type": "object",
+      "properties": {
+        "hostId": { "type": "string", "description": "Creator UID (Player 0)." },
+        "hostName": { "type": "string" },
+        "hostLevel": { "type": "integer" },
+        "guestId": { "type": "string", "description": "Joining player UID (Player 1), empty while waiting." },
+        "guestName": { "type": "string" },
+        "guestLevel": { "type": "integer" },
+        "status": { "type": "string", "enum": ["WAITING", "PLAYING", "FINISHED", "ABANDONED"] },
+        "isPrivate": { "type": "boolean" },
+        "ruleStyle": { "type": "string", "enum": ["DISC_POOL", "CARROM", "FREESTYLE"] },
+        "arenaId": { "type": "string" },
+        "entryFee": { "type": "integer" },
+        "winReward": { "type": "integer" },
+        "currentTurn": { "type": "integer" },
+        "shotSeq": { "type": "integer" },
+        "lastShooter": { "type": "integer" },
+        "lastStrikerX": { "type": "number" },
+        "lastDirX": { "type": "number" },
+        "lastDirY": { "type": "number" },
+        "lastPower": { "type": "number" },
+        "p1Score": { "type": "integer" },
+        "p2Score": { "type": "integer" },
+        "p1WhiteCount": { "type": "integer" },
+        "p1BlackCount": { "type": "integer" },
+        "p2WhiteCount": { "type": "integer" },
+        "p2BlackCount": { "type": "integer" },
+        "p1HasQueen": { "type": "boolean" },
+        "p2HasQueen": { "type": "boolean" },
+        "pendingQueenPlayer": { "type": "integer" },
+        "winner": { "type": "integer" },
+        "discs": { "type": "array", "description": "Native list of disc snapshot maps (max 25)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Immutable server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "hostId", "hostName", "hostLevel",
+        "guestId", "guestName", "guestLevel",
+        "status", "isPrivate", "ruleStyle", "arenaId",
+        "entryFee", "winReward", "currentTurn", "shotSeq",
+        "lastShooter", "lastStrikerX", "lastDirX", "lastDirY", "lastPower",
+        "p1Score", "p2Score", "p1WhiteCount", "p1BlackCount",
+        "p2WhiteCount", "p2BlackCount", "p1HasQueen", "p2HasQueen",
+        "pendingQueenPlayer", "winner", "discs", "createdAt", "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "Room Chat Message",
+      "description": "Real-time chat message between the two players in an online room.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "text": { "type": "string" },
+        "memberUids": { "type": "array", "description": "Denormalized pair of player UIDs [hostId, guestId]." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["senderId", "senderName", "text", "memberUids", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/presence/{userId}": {
+      "schema": { "$ref": "#/entities/Presence" },
+      "description": "Live online lobby presence docs counted for the 500-player server indicator."
+    },
+    "/leaderboard/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardPlayer" },
+      "description": "Public cloud leaderboard sorted by coins and wins."
+    },
+    "/rooms/{roomCode}": {
+      "schema": { "$ref": "#/entities/GameRoom" },
+      "description": "Real-time online multiplayer game rooms (custom rooms and public matchmaking)."
+    },
+    "/rooms/{roomCode}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Real-time chat messages scoped to the two players in the room."
+    }
+  }
+}

@@ -103,6 +103,9 @@ fun ArenaSelectScreen(
     ruleStyle: RuleStyle,
     stats: PlayerStats,
     strings: GameStrings,
+    preferOnlineMode: Boolean,
+    onlineCount: Int,
+    onToggleOnlineMode: (Boolean) -> Unit,
     onSelectArena: (ArenaTable) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -191,6 +194,55 @@ fun ArenaSelectScreen(
                     )
                 }
                 Spacer(Modifier.width(8.dp))
+            }
+
+            // Online (Real Player) vs Offline (Bot) switcher
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (preferOnlineMode) PlusGreen else WalnutCard,
+                    border = BorderStroke(1.5.dp, if (preferOnlineMode) IvoryCream else PlusGreen.copy(alpha = 0.5f)),
+                    onClick = { onToggleOnlineMode(true) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("arena_mode_online_toggle"),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "LIVE Online • $onlineCount/500",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Black,
+                            color = if (preferOnlineMode) EspressoBg else PlusGreen,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (!preferOnlineMode) BrassBright else WalnutCard,
+                    border = BorderStroke(1.5.dp, if (!preferOnlineMode) IvoryCream else BrassGold.copy(alpha = 0.45f)),
+                    onClick = { onToggleOnlineMode(false) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("arena_mode_offline_toggle"),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "Offline vs Bot",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Black,
+                            color = if (!preferOnlineMode) EspressoBg else IvoryCream,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
 
             // Smooth 1-tap Best Table Quick Play banner

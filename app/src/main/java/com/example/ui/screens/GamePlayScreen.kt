@@ -156,12 +156,22 @@ fun GamePlayScreen(
         }
     }
 
-    val p1Name = when (state.mode) {
-        GameMode.PRACTICE -> stats.guestName
-        GameMode.VS_BOT -> stats.guestName
+    val isOnline = state.mode == GameMode.ONLINE_MULTIPLAYER
+    val isGuestFlipped = isOnline && state.myPlayerIndex == 1
+    val isMyTurn = if (isOnline) state.currentPlayer == state.myPlayerIndex else state.currentPlayer == 0
+
+    val leftName = when (state.mode) {
+        GameMode.PRACTICE, GameMode.VS_BOT, GameMode.ONLINE_MULTIPLAYER -> stats.guestName
         GameMode.PASS_AND_PLAY -> "Player 1"
     }
-    val p2Name = state.opponentName
+    val rightName = state.opponentName
+    val leftScore = if (isGuestFlipped) state.p2Score else state.p1Score
+    val rightScore = if (isGuestFlipped) state.p1Score else state.p2Score
+    val leftHasQueen = if (isGuestFlipped) state.p2HasQueen else state.p1HasQueen
+    val rightHasQueen = if (isGuestFlipped) state.p1HasQueen else state.p2HasQueen
+    val leftIsWhite = !isGuestFlipped
+    val leftActive = if (isOnline) isMyTurn && state.phase != TurnPhase.MATCH_OVER else state.currentPlayer == 0 && state.phase != TurnPhase.MATCH_OVER
+    val rightActive = if (isOnline) !isMyTurn && state.phase != TurnPhase.MATCH_OVER else state.currentPlayer == 1 && state.phase != TurnPhase.MATCH_OVER
 
     val statusHint = when {
         state.isDraggingAim && state.phase == TurnPhase.AIMING -> {
@@ -207,14 +217,15 @@ fun GamePlayScreen(
                     verticalAlignment = Alignment.Top,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    // Left Player Avatar + Name + Score + White Disc
+                    // Left Player Avatar + Name + Score + Own Disc
                     TopPlayerHud(
-                        name = p1Name,
+                        name = leftName,
                         level = stats.level,
-                        score = state.p1Score,
-                        isActive = state.currentPlayer == 0 && state.phase != TurnPhase.MATCH_OVER,
-                        hasQueen = state.p1HasQueen,
+                        score = leftScore,
+                        isActive = leftActive,
+                        hasQueen = leftHasQueen,
                         isLeft = true,
+                        isWhiteDisc = leftIsWhite,
                         avatarGradient = listOf(Color(0xFF3B82F6), Color(0xFF1D4ED8)),
                     )
 
@@ -236,16 +247,25 @@ fun GamePlayScreen(
                             color = IvoryCream,
                             letterSpacing = 0.5.sp,
                         )
+                        if (isOnline && state.onlineRoomCode != null) {
+                            Text(
+                                text = "LIVE • ${state.onlineRoomCode}",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color(0xFF4ADE80),
+                            )
+                        }
                     }
 
-                    // Right Opponent Avatar + Name + Score + Black Disc
+                    // Right Opponent Avatar + Name + Score + Opponent Disc
                     TopPlayerHud(
-                        name = p2Name,
+                        name = rightName,
                         level = state.opponentLevel,
-                        score = state.p2Score,
-                        isActive = state.currentPlayer == 1 && state.phase != TurnPhase.MATCH_OVER,
-                        hasQueen = state.p2HasQueen,
+                        score = rightScore,
+                        isActive = rightActive,
+                        hasQueen = rightHasQueen,
                         isLeft = false,
+                        isWhiteDisc = !leftIsWhite,
                         avatarGradient = listOf(Color(0xFF059669), Color(0xFF065F46)),
                     )
                 }
@@ -327,13 +347,17 @@ fun GamePlayScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 // Carved wooden striker slider rail with live draggable striker disc
-                val sliderEnabled = state.phase == TurnPhase.AIMING && !state.paused && !state.isDraggingAim
+                val sliderEnabled = state.phase == TurnPhase.AIMING && !state.paused && !state.isDraggingAim &&
+                    (!isOnline || isMyTurn)
+                val displayStrikerX = if (isGuestFlipped) 1f - state.strikerX else state.strikerX
                 WoodenStrikerRail(
-                    strikerX = state.strikerX,
+                    strikerX = displayStrikerX,
                     enabled = sliderEnabled,
                     blocked = state.isStrikerBlocked,
                     skin = equippedStriker,
-                    onSlideTo = onSetStrikerX,
+                    onSlideTo = { uiX ->
+                        onSetStrikerX(if (isGuestFlipped) 1f - uiX else uiX)
+                    },
                     modifier = Modifier
                         .fillMaxWidth(0.76f)
                         .testTag("striker_baseline_slider"),
@@ -367,7 +391,7 @@ fun GamePlayScreen(
     if (state.chatOpen) {
         InGameChatDialog(
             history = state.chatHistory,
-            opponentName = p2Name,
+            opponentName = rightName,
             onSend = onSendChat,
             onDismiss = { onToggleChat(false) },
         )
@@ -409,6 +433,7 @@ private fun TopPlayerHud(
     isActive: Boolean,
     hasQueen: Boolean,
     isLeft: Boolean,
+    isWhiteDisc: Boolean,
     avatarGradient: List<Color>,
 ) {
     Column(
@@ -497,11 +522,11 @@ private fun TopPlayerHud(
                     fontWeight = FontWeight.Black,
                     color = IvoryCream,
                 )
-                DiscBadgeIcon(isWhite = true)
+                DiscBadgeIcon(isWhite = isWhiteDisc)
                 if (hasQueen) Icon(Icons.Filled.Star, null, tint = RubyQueen, modifier = Modifier.size(16.dp))
             } else {
                 if (hasQueen) Icon(Icons.Filled.Star, null, tint = RubyQueen, modifier = Modifier.size(16.dp))
-                DiscBadgeIcon(isWhite = false)
+                DiscBadgeIcon(isWhite = isWhiteDisc)
                 Text(
                     text = score.toString(),
                     fontSize = 24.sp,

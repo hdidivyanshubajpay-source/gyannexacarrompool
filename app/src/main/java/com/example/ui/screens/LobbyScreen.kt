@@ -69,6 +69,8 @@ import kotlin.math.sin
 fun LobbyScreen(
     stats: PlayerStats,
     strings: GameStrings,
+    onlineCount: Int,
+    onOpenCustomRooms: () -> Unit,
     onSelectModeForArena: (RuleStyle) -> Unit,
     onOpenOverlay: (LobbyOverlay) -> Unit,
     onOpenChest: (Int) -> Unit,
@@ -127,6 +129,39 @@ fun LobbyScreen(
                     modifier = Modifier.weight(1f),
                     tag = "quick_leaderboards",
                 )
+            }
+
+            Spacer(Modifier.height(6.dp))
+
+            // Slim live server status + Custom Room shortcut
+            androidx.compose.material3.Surface(
+                shape = RoundedCornerShape(50),
+                color = Color(0xFF2B0E09).copy(alpha = 0.85f),
+                border = androidx.compose.foundation.BorderStroke(1.dp, PlusGreen.copy(alpha = 0.7f)),
+                onClick = onOpenCustomRooms,
+                modifier = Modifier
+                    .height(48.dp)
+                    .padding(vertical = 7.dp)
+                    .testTag("lobby_online_server_pill"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(PlusGreen),
+                    )
+                    Text(
+                        text = "$onlineCount / 500 Online • Custom Room",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = IvoryCream,
+                    )
+                }
             }
 
             // 2. Center GyanNexa Carrom Pool Logo flanked by Gift Box & SPIN Wheel

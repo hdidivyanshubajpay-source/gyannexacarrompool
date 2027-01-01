@@ -125,12 +125,19 @@ fun MatchResultDialog(
     onPlayAgain: () -> Unit,
     onExit: () -> Unit,
 ) {
+    val isWinner = state.winner == state.myPlayerIndex
     val headline = when (state.mode) {
         GameMode.PRACTICE -> strings.practiceDoneTitle
         GameMode.PASS_AND_PLAY -> when (state.winner) {
             0 -> strings.p1WinsTitle
             1 -> strings.p2WinsTitle
             else -> strings.drawTitle
+        }
+        GameMode.ONLINE_MULTIPLAYER -> when {
+            state.opponentLeft -> "Opponent Left • You Win!"
+            isWinner -> strings.victoryTitle
+            state.winner == -1 -> strings.drawTitle
+            else -> strings.defeatTitle
         }
         GameMode.VS_BOT -> when (state.winner) {
             0 -> strings.victoryTitle
@@ -139,7 +146,7 @@ fun MatchResultDialog(
         }
     }
     val accentColor = when {
-        state.mode == GameMode.PRACTICE || state.winner == 0 -> BrassBright
+        state.mode == GameMode.PRACTICE || isWinner -> BrassBright
         state.winner == -1 -> EmeraldBright
         else -> RubyQueen
     }
@@ -193,20 +200,30 @@ fun MatchResultDialog(
                             ResultStatColumn(strings.coinsPocketed, (state.p1WhiteCount + state.p1BlackCount).toString())
                         }
                     } else {
-                        val p1Name = if (state.mode == GameMode.VS_BOT) strings.playerYou else strings.playerOne
-                        val p2Name = if (state.mode == GameMode.VS_BOT) strings.playerBot else strings.playerTwo
+                        val isFlipped = state.mode == GameMode.ONLINE_MULTIPLAYER && state.myPlayerIndex == 1
+                        val p1Name = when (state.mode) {
+                            GameMode.VS_BOT, GameMode.ONLINE_MULTIPLAYER -> strings.playerYou
+                            else -> strings.playerOne
+                        }
+                        val p2Name = when (state.mode) {
+                            GameMode.ONLINE_MULTIPLAYER -> state.opponentName
+                            GameMode.VS_BOT -> strings.playerBot
+                            else -> strings.playerTwo
+                        }
+                        val leftVal = if (isFlipped) state.p2Score else state.p1Score
+                        val rightVal = if (isFlipped) state.p1Score else state.p2Score
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(16.dp),
                             horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            ResultStatColumn(p1Name, state.p1Score.toString())
+                            ResultStatColumn(p1Name, leftVal.toString())
                             Text(
                                 text = "VS",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = ParchmentMuted,
                             )
-                            ResultStatColumn(p2Name, state.p2Score.toString())
+                            ResultStatColumn(p2Name, rightVal.toString())
                         }
                     }
                 }

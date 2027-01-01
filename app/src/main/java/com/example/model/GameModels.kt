@@ -11,6 +11,7 @@ enum class GameMode {
     VS_BOT,
     PASS_AND_PLAY,
     PRACTICE,
+    ONLINE_MULTIPLAYER,
 }
 
 enum class RuleStyle {
@@ -231,6 +232,12 @@ data class GameMatchState(
     val p2ChatBubble: String? = null,
     val chatOpen: Boolean = false,
     val chatHistory: List<Pair<Boolean, String>> = emptyList(), // (isMe, text)
+    // Online multiplayer sync metadata
+    val onlineRoomCode: String? = null,
+    val myPlayerIndex: Int = 0, // 0 = Host (White/bottom), 1 = Guest (Black/flipped bottom)
+    val opponentLeft: Boolean = false,
+    val onlineHostUid: String = "",
+    val onlineGuestUid: String = "",
 )
 
 enum class LobbyOverlay {
@@ -246,4 +253,5 @@ enum class LobbyOverlay {
     CHEST_OPEN,
     PROFILE,
     INSUFFICIENT_COINS,
+    ONLINE_WAIT,
 }

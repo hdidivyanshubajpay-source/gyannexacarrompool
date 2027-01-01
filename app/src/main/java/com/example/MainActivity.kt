@@ -1,5 +1,7 @@
 package com.example
 
+import android.app.Application
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -16,14 +18,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.GameStrings
+import com.example.data.OnlineMultiplayerRepository
 import com.example.model.AppTab
 import com.example.model.GameRoute
 import com.example.model.LobbyOverlay
@@ -35,6 +45,7 @@ import com.example.ui.components.InboxDialog
 import com.example.ui.components.InsufficientCoinsDialog
 import com.example.ui.components.LeaderboardDialog
 import com.example.ui.components.LuckyShotDialog
+import com.example.ui.components.OnlineWaitingDialog
 import com.example.ui.components.ProfileDialog
 import com.example.ui.components.SettingsModalDialog
 import com.example.ui.components.SmoothEntryConfirmDialog
@@ -42,6 +53,7 @@ import com.example.ui.components.SpinWheelDialog
 import com.example.ui.components.TopWoodHeaderBar
 import com.example.ui.components.WoodenBottomNavBar
 import com.example.ui.screens.ArenaSelectScreen
+import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.EventsScreen
 import com.example.ui.screens.FriendsScreen
 import com.example.ui.screens.GamePlayScreen
@@ -52,29 +64,106 @@ import com.example.ui.theme.GyanNexaCarromTheme
 import com.example.ui.theme.LobbyCrimsonEdge
 import com.example.ui.theme.TopWoodDark
 import com.example.viewmodel.CarromViewModel
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
 
 class MainActivity : ComponentActivity() {
+    private val pendingRoomCodeState = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        extractRoomCode(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(TopWoodDark.toArgb()),
             navigationBarStyle = SystemBarStyle.dark(LobbyCrimsonEdge.toArgb()),
         )
         setContent {
             GyanNexaCarromTheme {
-                GyanNexaCarromApp()
+                AppContent(
+                    pendingDeepLinkRoomCode = pendingRoomCodeState.value,
+                    onDeepLinkConsumed = { pendingRoomCodeState.value = null },
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractRoomCode(intent)
+    }
+
+    private fun extractRoomCode(intent: Intent?) {
+        val uri = intent?.data ?: return
+        if (uri.scheme == "gyannexa" && uri.host == "room") {
+            val code = uri.lastPathSegment?.trim()?.uppercase()
+            if (!code.isNullOrBlank() && code.matches(Regex("^[A-Z0-9]{6}$"))) {
+                pendingRoomCodeState.value = code
             }
         }
     }
 }
 
 @Composable
-fun GyanNexaCarromApp(viewModel: CarromViewModel = viewModel()) {
+private fun AppContent(
+    pendingDeepLinkRoomCode: String?,
+    onDeepLinkConsumed: () -> Unit,
+) {
+    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            currentUser = auth.currentUser
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    }
+
+    val user = currentUser
+    if (user == null) {
+        AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
+    } else {
+        val uid = user.uid
+        val googleName = user.displayName?.trim().orEmpty()
+        key(uid) {
+            val viewModel: CarromViewModel = viewModel(
+                key = uid,
+                factory = viewModelFactory {
+                    initializer {
+                        val app = checkNotNull(this[APPLICATION_KEY]) as Application
+                        val databaseId = app.getString(R.string.firestore_database_id)
+                        val db = FirebaseFirestore.getInstance(databaseId)
+                        CarromViewModel(
+                            application = app,
+                            onlineRepo = OnlineMultiplayerRepository(db),
+                            currentUserId = uid,
+                            initialGoogleName = googleName,
+                        )
+                    }
+                },
+            )
+            LaunchedEffect(pendingDeepLinkRoomCode) {
+                if (!pendingDeepLinkRoomCode.isNullOrBlank()) {
+                    viewModel.joinCustomRoom(pendingDeepLinkRoomCode)
+                    onDeepLinkConsumed()
+                }
+            }
+            GyanNexaCarromApp(viewModel = viewModel)
+        }
+    }
+}
+
+@Composable
+fun GyanNexaCarromApp(viewModel: CarromViewModel) {
     val stats by viewModel.stats.collectAsStateWithLifecycle()
     val route by viewModel.route.collectAsStateWithLifecycle()
     val activeTab by viewModel.activeTab.collectAsStateWithLifecycle()
     val overlay by viewModel.overlay.collectAsStateWithLifecycle()
     val matchState by viewModel.match.collectAsStateWithLifecycle()
+    val onlineLobby by viewModel.onlineLobby.collectAsStateWithLifecycle()
+    val cloudLeaderboard by viewModel.cloudLeaderboard.collectAsStateWithLifecycle()
+    val preferOnlineMode by viewModel.preferOnlineMode.collectAsStateWithLifecycle()
     val pendingRule by viewModel.pendingRuleForArena.collectAsStateWithLifecycle()
     val pendingArenaNeeded by viewModel.pendingArenaNeeded.collectAsStateWithLifecycle()
     val pendingConfirmArena by viewModel.pendingConfirmArena.collectAsStateWithLifecycle()
@@ -132,11 +221,16 @@ fun GyanNexaCarromApp(viewModel: CarromViewModel = viewModel()) {
                                 AppTab.HOME -> LobbyScreen(
                                     stats = stats,
                                     strings = strings,
+                                    onlineCount = onlineLobby.onlineCount,
+                                    onOpenCustomRooms = { viewModel.selectTab(AppTab.FRIENDS) },
                                     onSelectModeForArena = viewModel::openArenaSelector,
                                     onOpenOverlay = viewModel::openOverlay,
                                     onOpenChest = viewModel::openChestSlot,
                                 )
                                 AppTab.FRIENDS -> FriendsScreen(
+                                    onlineCount = onlineLobby.onlineCount,
+                                    onCreateCustomRoom = { rule -> viewModel.createCustomRoom(rule) },
+                                    onJoinCustomRoom = viewModel::joinCustomRoom,
                                     onStartPassAndPlay = viewModel::startPassAndPlay,
                                     onStartPractice = viewModel::startPractice,
                                 )
@@ -162,6 +256,9 @@ fun GyanNexaCarromApp(viewModel: CarromViewModel = viewModel()) {
                         ruleStyle = pendingRule,
                         stats = stats,
                         strings = strings,
+                        preferOnlineMode = preferOnlineMode,
+                        onlineCount = onlineLobby.onlineCount,
+                        onToggleOnlineMode = viewModel::setPreferOnlineMode,
                         onSelectArena = { arena -> viewModel.requestArenaEntry(arena, pendingRule) },
                         onBack = viewModel::backFromArenaSelector,
                     )
@@ -195,15 +292,20 @@ fun GyanNexaCarromApp(viewModel: CarromViewModel = viewModel()) {
         }
     }
 
-    // Interactive Lobby Overlays (Leaderboards, Spin, Lucky Shot, Rewards, Chests, Settings, etc.)
     when (overlay) {
         LobbyOverlay.NONE -> Unit
         LobbyOverlay.GUEST_LOGIN -> GuestLoginDialog(
             initialName = stats.guestName,
             onContinueAsGuest = viewModel::saveGuestLogin,
         )
+        LobbyOverlay.ONLINE_WAIT -> OnlineWaitingDialog(
+            state = onlineLobby,
+            onPlayVsBotInstead = viewModel::switchWaitingToBotMatch,
+            onCancel = viewModel::cancelOnlineWaitOrLeave,
+        )
         LobbyOverlay.LEADERBOARD -> LeaderboardDialog(
             stats = stats,
+            cloudEntries = cloudLeaderboard,
             onDismiss = viewModel::closeOverlay,
         )
         LobbyOverlay.SPIN_WHEEL -> SpinWheelDialog(
