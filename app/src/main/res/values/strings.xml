@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">GyanNexa Carrom Pool</string>
+    <string name="hero_banner_desc">GyanNexa Carrom Pool board artwork</string>
+    <string name="parlor_bg_desc">Parlor background texture</string>
+</resources>

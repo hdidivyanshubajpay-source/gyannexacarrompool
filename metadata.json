@@ -1,0 +1,6 @@
+{
+  "name": "GyanNexa Carrom Pool",
+  "description": "GyanNexa Carrom Pool — Disc Pool, Carrom & Freestyle modes with 11 coin arenas (400 to 1M), Leaderboards, Spin Wheel, Lucky Shot, Chests, and custom Strikers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
