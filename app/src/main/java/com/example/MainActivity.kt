@@ -10,6 +10,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -17,7 +18,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -27,10 +31,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -80,13 +89,26 @@ import com.google.firebase.firestore.FirebaseFirestore
 
 class MainActivity : ComponentActivity() {
     private val pendingRoomCodeState = mutableStateOf<String?>(null)
+    private var pendingCrashText: String? = null
+    private var onCrashTextUpdated: ((String) -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         try {
             Thread.setDefaultUncaughtExceptionHandler { _, throwable ->
                 try {
                     throwable.printStackTrace()
+                    val trace = try {
+                        throwable.stackTraceToString()
+                    } catch (e: Throwable) {
+                        throwable.toString()
+                    }
+                    pendingCrashText = trace
                     android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        try {
+                            onCrashTextUpdated?.invoke(trace)
+                        } catch (e: Throwable) {
+                            e.printStackTrace()
+                        }
                         try {
                             android.widget.Toast.makeText(
                                 applicationContext,
@@ -125,10 +147,40 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             GyanNexaCarromTheme {
-                AppContent(
-                    pendingDeepLinkRoomCode = pendingRoomCodeState.value,
-                    onDeepLinkConsumed = { pendingRoomCodeState.value = null },
-                )
+                var startupCrashText by remember { mutableStateOf<String?>(pendingCrashText) }
+                DisposableEffect(Unit) {
+                    onCrashTextUpdated = { trace ->
+                        startupCrashText = trace
+                    }
+                    onDispose {
+                        onCrashTextUpdated = null
+                    }
+                }
+                if (startupCrashText != null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(0xFF991B1B))
+                            .statusBarsPadding()
+                            .navigationBarsPadding()
+                            .verticalScroll(rememberScrollState())
+                            .padding(16.dp),
+                    ) {
+                        Text(
+                            text = "Startup Error:\n\n${startupCrashText.orEmpty()}",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                        )
+                    }
+                } else {
+                    AppContent(
+                        pendingDeepLinkRoomCode = pendingRoomCodeState.value,
+                        onDeepLinkConsumed = { pendingRoomCodeState.value = null },
+                        onStartupCrash = { trace ->
+                            startupCrashText = trace
+                        },
+                    )
+                }
             }
         }
     }
@@ -158,6 +210,7 @@ private const val KEY_SESSION_PROVIDER = "session_provider"
 private fun AppContent(
     pendingDeepLinkRoomCode: String?,
     onDeepLinkConsumed: () -> Unit,
+    onStartupCrash: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val sessionPrefs = remember(context) {
@@ -263,32 +316,53 @@ private fun AppContent(
     val googleName = user?.displayName?.trim().orEmpty()
 
     key(uid) {
-        val viewModel: CarromViewModel = viewModel(
-            key = uid,
-            factory = viewModelFactory {
-                initializer {
-                    val app = checkNotNull(this[APPLICATION_KEY]) as Application
-                    val repo = try {
-                        val databaseId = try { app.getString(R.string.firestore_database_id) } catch (e: Throwable) { "" }
-                        val db = if (databaseId.isNotBlank()) {
-                            try { FirebaseFirestore.getInstance(databaseId) } catch (e: Throwable) { FirebaseFirestore.getInstance() }
-                        } else {
-                            FirebaseFirestore.getInstance()
+        val owner = LocalViewModelStoreOwner.current
+        val vmResult = remember(uid, owner) {
+            try {
+                val app = context.applicationContext as Application
+                val factory = viewModelFactory {
+                    initializer {
+                        val repo = try {
+                            val databaseId = try { app.getString(R.string.firestore_database_id) } catch (e: Throwable) { "" }
+                            val db = if (databaseId.isNotBlank()) {
+                                try { FirebaseFirestore.getInstance(databaseId) } catch (e: Throwable) { FirebaseFirestore.getInstance() }
+                            } else {
+                                FirebaseFirestore.getInstance()
+                            }
+                            OnlineMultiplayerRepository(db, currentUserId = uid)
+                        } catch (e: Throwable) {
+                            e.printStackTrace()
+                            null
                         }
-                        OnlineMultiplayerRepository(db, currentUserId = uid)
-                    } catch (e: Throwable) {
-                        e.printStackTrace()
-                        null
+                        CarromViewModel(
+                            application = app,
+                            onlineRepo = repo,
+                            currentUserId = uid,
+                            initialGoogleName = googleName,
+                        )
                     }
-                    CarromViewModel(
-                        application = app,
-                        onlineRepo = repo,
-                        currentUserId = uid,
-                        initialGoogleName = googleName,
-                    )
                 }
-            },
-        )
+                val vm = if (owner != null) {
+                    ViewModelProvider(owner, factory)[uid, CarromViewModel::class.java]
+                } else {
+                    factory.create(CarromViewModel::class.java)
+                }
+                vm to null
+            } catch (e: Throwable) {
+                e.printStackTrace()
+                null to try { e.stackTraceToString() } catch (_: Throwable) { e.toString() }
+            }
+        }
+        val viewModel = vmResult.first
+        val vmCrash = vmResult.second
+        LaunchedEffect(vmCrash) {
+            if (vmCrash != null) {
+                onStartupCrash(vmCrash)
+            }
+        }
+        if (viewModel == null) {
+            return
+        }
         LaunchedEffect(pendingDeepLinkRoomCode) {
             if (!pendingDeepLinkRoomCode.isNullOrBlank()) {
                 viewModel.joinCustomRoom(pendingDeepLinkRoomCode)

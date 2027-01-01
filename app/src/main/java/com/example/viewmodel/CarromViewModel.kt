@@ -61,18 +61,13 @@ class CarromViewModel(
     val currentUserId: String = "local_guest",
     private val initialGoogleName: String = "",
 ) : ViewModel() {
-    private val repo: OnlineMultiplayerRepository by lazy {
-        onlineRepo ?: runCatching {
-            val db = try {
-                FirebaseFirestore.getInstance()
-            } catch (e: Throwable) {
-                e.printStackTrace()
-                FirebaseFirestore.getInstance()
-            }
+    private val repo: OnlineMultiplayerRepository? by lazy {
+        onlineRepo ?: try {
+            val db = FirebaseFirestore.getInstance()
             OnlineMultiplayerRepository(db, currentUserId = currentUserId)
-        }.getOrElse {
-            it.printStackTrace()
-            OnlineMultiplayerRepository(FirebaseFirestore.getInstance(), currentUserId = currentUserId)
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            null
         }
     }
     private val prefs = GamePreferences(application)
@@ -82,7 +77,14 @@ class CarromViewModel(
     private val _stats = MutableStateFlow(PlayerStats())
     val stats: StateFlow<PlayerStats> = _stats.asStateFlow()
 
-    private val _passState = MutableStateFlow(metaPrefs.loadPassState())
+    private val _passState = MutableStateFlow(
+        try {
+            metaPrefs.loadPassState()
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            CarromPassState()
+        },
+    )
     val passState: StateFlow<CarromPassState> = _passState.asStateFlow()
 
     private val _route = MutableStateFlow(GameRoute.LOBBY)
@@ -151,115 +153,206 @@ class CarromViewModel(
     )
 
     init {
-        viewModelScope.launch {
-            prefs.statsFlow.collect { s ->
-                val savedUnlocked = metaPrefs.getUnlockedStrikerIds()
-                val mergedUnlocked = (s.unlockedStrikerIds + savedUnlocked + "ivory_classic")
-                val savedEquipped = metaPrefs.getEquippedStrikerId()
-                val effectiveEquipped = if (savedEquipped != null && mergedUnlocked.contains(savedEquipped)) {
-                    savedEquipped
-                } else {
-                    s.selectedStrikerId
-                }
-                val customName = metaPrefs.getCustomName()
-                val effective = when {
-                    customName != null -> s.copy(
-                        guestName = customName,
-                        guestLoggedIn = true,
-                        selectedStrikerId = effectiveEquipped,
-                        unlockedStrikerIds = mergedUnlocked,
-                    )
-                    !s.guestLoggedIn && initialGoogleName.isNotBlank() -> {
-                        val cleaned = initialGoogleName.take(15)
-                        prefs.saveGuestLogin(cleaned)
-                        s.copy(
-                            guestName = cleaned,
-                            guestLoggedIn = true,
-                            selectedStrikerId = effectiveEquipped,
-                            unlockedStrikerIds = mergedUnlocked,
-                        )
+        try {
+            viewModelScope.launch {
+                try {
+                    prefs.statsFlow.collect { s ->
+                        try {
+                            val savedUnlocked = try {
+                                metaPrefs.getUnlockedStrikerIds()
+                            } catch (e: Throwable) {
+                                e.printStackTrace()
+                                emptySet()
+                            }
+                            val mergedUnlocked = (s.unlockedStrikerIds + savedUnlocked + "ivory_classic")
+                            val savedEquipped = try {
+                                metaPrefs.getEquippedStrikerId()
+                            } catch (e: Throwable) {
+                                e.printStackTrace()
+                                null
+                            }
+                            val effectiveEquipped = if (savedEquipped != null && mergedUnlocked.contains(savedEquipped)) {
+                                savedEquipped
+                            } else {
+                                s.selectedStrikerId
+                            }
+                            val customName = try {
+                                metaPrefs.getCustomName()
+                            } catch (e: Throwable) {
+                                e.printStackTrace()
+                                null
+                            }
+                            val effective = when {
+                                customName != null -> s.copy(
+                                    guestName = customName,
+                                    guestLoggedIn = true,
+                                    selectedStrikerId = effectiveEquipped,
+                                    unlockedStrikerIds = mergedUnlocked,
+                                )
+                                !s.guestLoggedIn && initialGoogleName.isNotBlank() -> {
+                                    val cleaned = initialGoogleName.take(15)
+                                    try {
+                                        prefs.saveGuestLogin(cleaned)
+                                    } catch (e: Throwable) {
+                                        e.printStackTrace()
+                                    }
+                                    s.copy(
+                                        guestName = cleaned,
+                                        guestLoggedIn = true,
+                                        selectedStrikerId = effectiveEquipped,
+                                        unlockedStrikerIds = mergedUnlocked,
+                                    )
+                                }
+                                else -> s.copy(
+                                    selectedStrikerId = effectiveEquipped,
+                                    unlockedStrikerIds = mergedUnlocked,
+                                )
+                            }
+                            _stats.value = effective
+                            try {
+                                metaPrefs.mirrorCurrencies(effective.coins, effective.gems)
+                                metaPrefs.saveUnlockedStrikerIds(effective.unlockedStrikerIds)
+                                metaPrefs.saveEquippedStrikerId(effective.selectedStrikerId)
+                            } catch (e: Throwable) {
+                                e.printStackTrace()
+                            }
+                            sound.soundEnabled = effective.soundEnabled
+                            sound.hapticsEnabled = effective.hapticsEnabled
+                            if (effective.coins != lastSyncedCoins || effective.matchesWon != lastSyncedWins) {
+                                lastSyncedCoins = effective.coins
+                                lastSyncedWins = effective.matchesWon
+                                try {
+                                    repo?.syncLeaderboard(
+                                        name = effective.guestName,
+                                        level = effective.level,
+                                        coins = effective.coins,
+                                        wins = effective.matchesWon,
+                                    )
+                                } catch (e: Throwable) {
+                                    if (e is CancellationException) throw e
+                                    e.printStackTrace()
+                                }
+                                try {
+                                    repo?.upsertUserProfile(
+                                        userId = currentUserId,
+                                        name = effective.guestName,
+                                        loginType = if (initialGoogleName.isNotBlank() || currentUserId != "local_guest") "google" else "guest",
+                                        coins = effective.coins,
+                                        diamonds = effective.gems,
+                                    )
+                                } catch (e: Throwable) {
+                                    if (e is CancellationException) throw e
+                                    e.printStackTrace()
+                                }
+                                try {
+                                    repo?.updatePresence(
+                                        name = effective.guestName,
+                                        level = effective.level,
+                                        status = currentPresenceStatus,
+                                    )
+                                } catch (e: Throwable) {
+                                    if (e is CancellationException) throw e
+                                    e.printStackTrace()
+                                }
+                            }
+                        } catch (e: Throwable) {
+                            if (e is CancellationException) throw e
+                            e.printStackTrace()
+                        }
                     }
-                    else -> s.copy(
-                        selectedStrikerId = effectiveEquipped,
-                        unlockedStrikerIds = mergedUnlocked,
-                    )
-                }
-                _stats.value = effective
-                metaPrefs.mirrorCurrencies(effective.coins, effective.gems)
-                metaPrefs.saveUnlockedStrikerIds(effective.unlockedStrikerIds)
-                metaPrefs.saveEquippedStrikerId(effective.selectedStrikerId)
-                sound.soundEnabled = effective.soundEnabled
-                sound.hapticsEnabled = effective.hapticsEnabled
-                if (effective.coins != lastSyncedCoins || effective.matchesWon != lastSyncedWins) {
-                    lastSyncedCoins = effective.coins
-                    lastSyncedWins = effective.matchesWon
-                    repo.syncLeaderboard(
-                        name = effective.guestName,
-                        level = effective.level,
-                        coins = effective.coins,
-                        wins = effective.matchesWon,
-                    )
-                    repo.upsertUserProfile(
-                        userId = currentUserId,
-                        name = effective.guestName,
-                        loginType = if (initialGoogleName.isNotBlank() || currentUserId != "local_guest") "google" else "guest",
-                        coins = effective.coins,
-                        diamonds = effective.gems,
-                    )
-                    repo.updatePresence(
-                        name = effective.guestName,
-                        level = effective.level,
-                        status = currentPresenceStatus,
-                    )
+                } catch (e: Throwable) {
+                    if (e is CancellationException) throw e
+                    e.printStackTrace()
                 }
             }
+        } catch (e: Throwable) {
+            e.printStackTrace()
         }
-        startPresenceAndLeaderboardObservers()
+        try {
+            startPresenceAndLeaderboardObservers()
+        } catch (e: Throwable) {
+            e.printStackTrace()
+        }
     }
 
     private fun startPresenceAndLeaderboardObservers() {
-        val repo = this.repo
+        val repo = try {
+            this.repo
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            null
+        } ?: return
         presenceJob?.cancel()
         presenceJob = viewModelScope.launch {
             while (true) {
-                val s = _stats.value
-                repo.updatePresence(s.guestName, s.level, currentPresenceStatus)
+                try {
+                    val s = _stats.value
+                    repo.updatePresence(s.guestName, s.level, currentPresenceStatus)
+                } catch (e: Throwable) {
+                    if (e is CancellationException) throw e
+                    e.printStackTrace()
+                }
                 delay(45_000L)
             }
         }
         viewModelScope.launch {
-            repo.observeOnlineCount().collect { count ->
-                _onlineLobby.update { it.copy(onlineCount = count) }
+            try {
+                repo.observeOnlineCount().collect { count ->
+                    _onlineLobby.update { it.copy(onlineCount = count) }
+                }
+            } catch (e: Throwable) {
+                if (e is CancellationException) throw e
+                e.printStackTrace()
             }
         }
         viewModelScope.launch {
-            repo.observeLeaderboard().collect { list ->
-                val entries = list.mapIndexed { idx, row ->
-                    LeaderboardEntry(
-                        rank = idx + 1,
-                        name = row.name,
-                        level = row.level.toInt(),
-                        coins = row.coins,
-                        wins = row.wins.toInt(),
-                        isYou = row.userId == currentUserId,
-                    )
+            try {
+                repo.observeLeaderboard().collect { list ->
+                    val entries = list.mapIndexed { idx, row ->
+                        LeaderboardEntry(
+                            rank = idx + 1,
+                            name = row.name,
+                            level = row.level.toInt(),
+                            coins = row.coins,
+                            wins = row.wins.toInt(),
+                            isYou = row.userId == currentUserId,
+                        )
+                    }
+                    _cloudLeaderboard.value = entries
                 }
-                _cloudLeaderboard.value = entries
+            } catch (e: Throwable) {
+                if (e is CancellationException) throw e
+                e.printStackTrace()
             }
         }
     }
 
     suspend fun cleanupBeforeSignOut() {
-        cancelOnlineWaitOrLeave()
-        repo.removePresence()
+        try {
+            cancelOnlineWaitOrLeave()
+            repo?.removePresence()
+        } catch (e: Throwable) {
+            if (e is CancellationException) throw e
+            e.printStackTrace()
+        }
     }
 
     private fun updatePresenceStatus(status: String) {
         currentPresenceStatus = status
-        val repo = this.repo
+        val repo = try {
+            this.repo
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            null
+        } ?: return
         viewModelScope.launch {
-            val s = _stats.value
-            repo.updatePresence(s.guestName, s.level, status)
+            try {
+                val s = _stats.value
+                repo.updatePresence(s.guestName, s.level, status)
+            } catch (e: Throwable) {
+                if (e is CancellationException) throw e
+                e.printStackTrace()
+            }
         }
     }
 
@@ -269,12 +362,17 @@ class CarromViewModel(
 
     fun saveGuestLogin(name: String) {
         viewModelScope.launch {
-            prefs.saveGuestLogin(name)
-            _overlay.value = LobbyOverlay.NONE
-            sound.playQueen()
-            val s = _stats.value
-            repo.updatePresence(name, s.level, currentPresenceStatus)
-            repo.syncLeaderboard(name, s.level, s.coins, s.matchesWon)
+            try {
+                prefs.saveGuestLogin(name)
+                _overlay.value = LobbyOverlay.NONE
+                sound.playQueen()
+                val s = _stats.value
+                repo?.updatePresence(name, s.level, currentPresenceStatus)
+                repo?.syncLeaderboard(name, s.level, s.coins, s.matchesWon)
+            } catch (e: Throwable) {
+                if (e is CancellationException) throw e
+                e.printStackTrace()
+            }
         }
     }
 
@@ -300,8 +398,8 @@ class CarromViewModel(
                         val updatedGems = (_stats.value.gems - cost).coerceAtLeast(0)
                         metaPrefs.mirrorCurrencies(_stats.value.coins, updatedGems)
                         _stats.update { it.copy(guestName = clean, guestLoggedIn = true, gems = updatedGems) }
-                        repo.updatePresence(clean, _stats.value.level, currentPresenceStatus)
-                        repo.syncLeaderboard(clean, _stats.value.level, _stats.value.coins, _stats.value.matchesWon)
+                        repo?.updatePresence(clean, _stats.value.level, currentPresenceStatus)
+                        repo?.syncLeaderboard(clean, _stats.value.level, _stats.value.coins, _stats.value.matchesWon)
                         sound.playQueen()
                         onResult(true, "Name updated to $clean!")
                     } else {
@@ -468,34 +566,56 @@ class CarromViewModel(
         }
         _overlay.value = LobbyOverlay.ONLINE_WAIT
         val repo = this.repo
+        if (repo == null) {
+            _onlineLobby.update {
+                it.copy(
+                    phase = OnlineLobbyPhase.ERROR,
+                    errorMessage = "Online service unavailable right now. Please try again!",
+                    isBusy = false,
+                )
+            }
+            return
+        }
         viewModelScope.launch {
-            val s = _stats.value
-            val result = repo.createRoom(
-                hostName = s.guestName,
-                hostLevel = s.level,
-                ruleStyle = ruleStyle,
-                arena = arena,
-                isPrivate = true,
-            )
-            result.onSuccess { room ->
-                updatePresenceStatus("MATCHMAKING")
-                _onlineLobby.update {
-                    it.copy(
-                        phase = OnlineLobbyPhase.WAITING_CUSTOM_ROOM,
-                        roomCode = room.roomCode,
-                        isPrivateRoom = true,
-                        ruleStyle = ruleStyle,
-                        arenaId = arena.id,
-                        statusMessage = "Share code ${room.roomCode} with your friend!",
-                        isBusy = false,
-                    )
+            try {
+                val s = _stats.value
+                val result = repo.createRoom(
+                    hostName = s.guestName,
+                    hostLevel = s.level,
+                    ruleStyle = ruleStyle,
+                    arena = arena,
+                    isPrivate = true,
+                )
+                result.onSuccess { room ->
+                    updatePresenceStatus("MATCHMAKING")
+                    _onlineLobby.update {
+                        it.copy(
+                            phase = OnlineLobbyPhase.WAITING_CUSTOM_ROOM,
+                            roomCode = room.roomCode,
+                            isPrivateRoom = true,
+                            ruleStyle = ruleStyle,
+                            arenaId = arena.id,
+                            statusMessage = "Share code ${room.roomCode} with your friend!",
+                            isBusy = false,
+                        )
+                    }
+                    startObservingRoom(room.roomCode, isPrivate = true, ruleStyle = ruleStyle, arena = arena)
+                }.onFailure { err ->
+                    _onlineLobby.update {
+                        it.copy(
+                            phase = OnlineLobbyPhase.ERROR,
+                            errorMessage = err.localizedMessage ?: "Failed to create room.",
+                            isBusy = false,
+                        )
+                    }
                 }
-                startObservingRoom(room.roomCode, isPrivate = true, ruleStyle = ruleStyle, arena = arena)
-            }.onFailure { err ->
+            } catch (e: Throwable) {
+                if (e is CancellationException) throw e
+                e.printStackTrace()
                 _onlineLobby.update {
                     it.copy(
                         phase = OnlineLobbyPhase.ERROR,
-                        errorMessage = err.localizedMessage ?: "Failed to create room.",
+                        errorMessage = e.localizedMessage ?: "Failed to create room.",
                         isBusy = false,
                     )
                 }
@@ -527,23 +647,45 @@ class CarromViewModel(
         }
         _overlay.value = LobbyOverlay.ONLINE_WAIT
         val repo = this.repo
+        if (repo == null) {
+            _onlineLobby.update {
+                it.copy(
+                    phase = OnlineLobbyPhase.ERROR,
+                    errorMessage = "Online service unavailable right now. Please try again!",
+                    isBusy = false,
+                )
+            }
+            return
+        }
         viewModelScope.launch {
-            val s = _stats.value
-            val result = repo.joinRoomByCode(clean, s.guestName, s.level)
-            result.onSuccess { room ->
-                val arena = ArenaCatalog.byId(room.arenaId)
-                val rule = room.parsedRuleStyle()
-                _onlineLobby.update { it.copy(isBusy = false, roomCode = room.roomCode) }
-                if (room.status == "PLAYING") {
-                    startOnlineMatchFromRoom(room)
-                } else {
-                    startObservingRoom(room.roomCode, isPrivate = room.isPrivate, ruleStyle = rule, arena = arena)
+            try {
+                val s = _stats.value
+                val result = repo.joinRoomByCode(clean, s.guestName, s.level)
+                result.onSuccess { room ->
+                    val arena = ArenaCatalog.byId(room.arenaId)
+                    val rule = room.parsedRuleStyle()
+                    _onlineLobby.update { it.copy(isBusy = false, roomCode = room.roomCode) }
+                    if (room.status == "PLAYING") {
+                        startOnlineMatchFromRoom(room)
+                    } else {
+                        startObservingRoom(room.roomCode, isPrivate = room.isPrivate, ruleStyle = rule, arena = arena)
+                    }
+                }.onFailure { err ->
+                    _onlineLobby.update {
+                        it.copy(
+                            phase = OnlineLobbyPhase.ERROR,
+                            errorMessage = err.localizedMessage ?: "Could not join room.",
+                            isBusy = false,
+                        )
+                    }
                 }
-            }.onFailure { err ->
+            } catch (e: Throwable) {
+                if (e is CancellationException) throw e
+                e.printStackTrace()
                 _onlineLobby.update {
                     it.copy(
                         phase = OnlineLobbyPhase.ERROR,
-                        errorMessage = err.localizedMessage ?: "Could not join room.",
+                        errorMessage = e.localizedMessage ?: "Could not join room.",
                         isBusy = false,
                     )
                 }
@@ -573,36 +715,58 @@ class CarromViewModel(
         _overlay.value = LobbyOverlay.ONLINE_WAIT
         updatePresenceStatus("MATCHMAKING")
         val repo = this.repo
+        if (repo == null) {
+            _onlineLobby.update {
+                it.copy(
+                    phase = OnlineLobbyPhase.ERROR,
+                    errorMessage = "Online service unavailable right now. Please try again!",
+                    isBusy = false,
+                )
+            }
+            return
+        }
         viewModelScope.launch {
-            val s = _stats.value
-            val result = repo.findOrCreateMatchmakingRoom(
-                playerName = s.guestName,
-                playerLevel = s.level,
-                ruleStyle = ruleStyle,
-                arena = arena,
-            )
-            result.onSuccess { (room, joinedImmediately) ->
-                _onlineLobby.update {
-                    it.copy(
-                        roomCode = room.roomCode,
-                        isBusy = false,
-                        statusMessage = if (joinedImmediately) {
-                            "Opponent found! Starting match..."
-                        } else {
-                            "Waiting for real player on ${arena.name}..."
-                        },
-                    )
+            try {
+                val s = _stats.value
+                val result = repo.findOrCreateMatchmakingRoom(
+                    playerName = s.guestName,
+                    playerLevel = s.level,
+                    ruleStyle = ruleStyle,
+                    arena = arena,
+                )
+                result.onSuccess { (room, joinedImmediately) ->
+                    _onlineLobby.update {
+                        it.copy(
+                            roomCode = room.roomCode,
+                            isBusy = false,
+                            statusMessage = if (joinedImmediately) {
+                                "Opponent found! Starting match..."
+                            } else {
+                                "Waiting for real player on ${arena.name}..."
+                            },
+                        )
+                    }
+                    if (joinedImmediately && room.status == "PLAYING") {
+                        startOnlineMatchFromRoom(room)
+                    } else {
+                        startObservingRoom(room.roomCode, isPrivate = false, ruleStyle = ruleStyle, arena = arena)
+                    }
+                }.onFailure { err ->
+                    _onlineLobby.update {
+                        it.copy(
+                            phase = OnlineLobbyPhase.ERROR,
+                            errorMessage = err.localizedMessage ?: "Matchmaking failed.",
+                            isBusy = false,
+                        )
+                    }
                 }
-                if (joinedImmediately && room.status == "PLAYING") {
-                    startOnlineMatchFromRoom(room)
-                } else {
-                    startObservingRoom(room.roomCode, isPrivate = false, ruleStyle = ruleStyle, arena = arena)
-                }
-            }.onFailure { err ->
+            } catch (e: Throwable) {
+                if (e is CancellationException) throw e
+                e.printStackTrace()
                 _onlineLobby.update {
                     it.copy(
                         phase = OnlineLobbyPhase.ERROR,
-                        errorMessage = err.localizedMessage ?: "Matchmaking failed.",
+                        errorMessage = e.localizedMessage ?: "Matchmaking failed.",
                         isBusy = false,
                     )
                 }
@@ -626,7 +790,12 @@ class CarromViewModel(
         chatObserverJob?.cancel()
         if (wasWaiting && waitingCode.isNotBlank() && _route.value != GameRoute.PLAYING) {
             viewModelScope.launch {
-                onlineRepo?.deleteWaitingRoom(waitingCode)
+                try {
+                    repo?.deleteWaitingRoom(waitingCode)
+                } catch (e: Throwable) {
+                    if (e is CancellationException) throw e
+                    e.printStackTrace()
+                }
             }
         }
         _onlineLobby.update {
@@ -653,7 +822,7 @@ class CarromViewModel(
     ) {
         roomObserverJob?.cancel()
         onlineMatchStartedForRoom = null
-        val repo = onlineRepo ?: return
+        val repo = this.repo ?: return
         roomObserverJob = viewModelScope.launch {
             try {
                 repo.observeRoom(roomCode).collect { room ->
@@ -769,7 +938,7 @@ class CarromViewModel(
 
     private fun startObservingChat(roomCode: String) {
         chatObserverJob?.cancel()
-        val repo = onlineRepo ?: return
+        val repo = this.repo ?: return
         chatObserverJob = viewModelScope.launch {
             repo.observeChatMessages(roomCode).collect { messages ->
                 val historyPairs = messages.takeLast(12).map { msg ->
@@ -927,7 +1096,7 @@ class CarromViewModel(
             showP1Bubble(text)
             sound.playPocket()
             viewModelScope.launch {
-                onlineRepo?.sendChatMessage(
+                repo?.sendChatMessage(
                     roomCode = state.onlineRoomCode,
                     hostUid = state.onlineHostUid,
                     guestUid = state.onlineGuestUid,
@@ -1261,7 +1430,7 @@ class CarromViewModel(
         ) {
             val winnerIfLeft = 1 - current.myPlayerIndex
             viewModelScope.launch {
-                onlineRepo?.abandonRoom(current.onlineRoomCode, winnerIfLeft)
+                repo?.abandonRoom(current.onlineRoomCode, winnerIfLeft)
             }
         }
         roomObserverJob?.cancel()
@@ -1698,7 +1867,7 @@ class CarromViewModel(
                 val nextSeq = lastSyncedShotSeq + 1
                 lastSyncedShotSeq = nextSeq
                 viewModelScope.launch {
-                    onlineRepo?.publishShotAndState(
+                    repo?.publishShotAndState(
                         roomCode = state.onlineRoomCode,
                         shotSeq = nextSeq,
                         lastShooter = shotMeta.shooter,
@@ -1794,7 +1963,7 @@ class CarromViewModel(
             val nextSeq = lastSyncedShotSeq + 1
             lastSyncedShotSeq = nextSeq
             viewModelScope.launch {
-                onlineRepo?.publishShotAndState(
+                repo?.publishShotAndState(
                     roomCode = state.onlineRoomCode,
                     shotSeq = nextSeq,
                     lastShooter = shotMeta.shooter,
