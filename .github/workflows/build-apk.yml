@@ -23,27 +23,16 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Verify Java environment
+      - name: Verify Android SDK environment
         run: |
-          echo "JAVA_HOME=$JAVA_HOME"
-          JAVA_VER_OUTPUT=$(java -version 2>&1)
-          echo "$JAVA_VER_OUTPUT"
-          MAJOR=$(echo "$JAVA_VER_OUTPUT" | head -n 1 | sed -E 's/.*"([0-9]+).*/\1/')
-          if ! [[ "$MAJOR" =~ ^[0-9]+$ ]]; then
-            echo "::error::Could not detect Java major version."
+          SDK_PATH="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK_PATH" ] || [ ! -d "$SDK_PATH" ]; then
+            echo "::error::Preinstalled Android SDK not found. ANDROID_HOME='${ANDROID_HOME:-}', ANDROID_SDK_ROOT='${ANDROID_SDK_ROOT:-}'."
             exit 1
           fi
-          echo "Detected Java major version: $MAJOR"
-          if [ "$MAJOR" -lt 17 ]; then
-            echo "::error::Java 17 or newer is required, found Java $MAJOR."
-            exit 1
-          fi
-
-      - name: Install Android SDK 37 components
-        run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" || \
-            sdkmanager "platform-tools" "platforms;android-37" "build-tools;37.0.0" || true
+          echo "ANDROID_HOME=$SDK_PATH" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_PATH" >> "$GITHUB_ENV"
+          echo "Using preinstalled Android SDK at: $SDK_PATH"
 
       - name: Setup Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
@@ -54,10 +43,10 @@ jobs:
         run: |
           if [ -f "./debug.keystore.base64" ]; then
             tr -d '\r\n ' < ./debug.keystore.base64 | base64 -d > ./debug.keystore
-            echo "Restored debug.keystore from debug.keystore.base64 (matches Firebase SHA-1)."
+            echo "Restored ./debug.keystore from ./debug.keystore.base64."
           elif [ ! -f "./debug.keystore" ]; then
-            echo "::warning::debug.keystore.base64 not found; generating temporary debug keystore (Google Sign-In SHA-1 will not match)."
-            "$JAVA_HOME/bin/keytool" -genkey -v \
+            echo "::warning::debug.keystore.base64 not found; generating temporary debug keystore."
+            "$JAVA_HOME/bin/keytool" -genkeypair -v \
               -keystore ./debug.keystore \
               -storepass android \
               -alias androiddebugkey \
@@ -68,10 +57,9 @@ jobs:
               -validity 10000
           fi
           if [ ! -f "./debug.keystore" ] || [ ! -s "./debug.keystore" ]; then
-            echo "::error::Failed to prepare ./debug.keystore"
+            echo "::error::Failed to prepare ./debug.keystore."
             exit 1
           fi
-          echo "Debug keystore is ready."
 
       - name: Build Debug APK
         run: gradle :app:assembleDebug --stacktrace --no-daemon
@@ -82,13 +70,11 @@ jobs:
           if [ ! -f "$APK_PATH" ] || [ ! -s "$APK_PATH" ]; then
             echo "::error::Expected debug APK not found or empty at $APK_PATH"
             if [ -d "app/build/outputs/apk" ]; then
-              echo "Discovered APKs inside app/build/outputs/apk:"
               find app/build/outputs/apk -type f -name "*.apk"
             fi
             exit 1
           fi
           ls -lh "$APK_PATH"
-          echo "Verified debug APK: $APK_PATH"
 
       - name: Upload debug APK artifact
         uses: actions/upload-artifact@v4
@@ -97,71 +83,30 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
-      - name: Prepare APK release asset
-        id: prepare_asset
-        run: |
-          ASSET_DIR=$(mktemp -d)
-          REPO_NAME=$(echo "${GITHUB_REPOSITORY#*/}" | tr -cd 'a-zA-Z0-9._-')
-          ASSET_NAME="${REPO_NAME}-debug-build-${GITHUB_RUN_NUMBER}.apk"
-          ASSET_PATH="${ASSET_DIR}/${ASSET_NAME}"
-          cp app/build/outputs/apk/debug/app-debug.apk "$ASSET_PATH"
-          echo "asset_path=$ASSET_PATH" >> "$GITHUB_OUTPUT"
-          echo "asset_name=$ASSET_NAME" >> "$GITHUB_OUTPUT"
-
       - name: Publish APK to GitHub Releases
-        id: publish_release
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh --version
-          ASSET_PATH="${{ steps.prepare_asset.outputs.asset_path }}"
-          if [ ! -f "$ASSET_PATH" ] || [ ! -s "$ASSET_PATH" ]; then
-            echo "::error::Prepared release asset is missing or empty."
-            exit 1
-          fi
+          ASSET_DIR=$(mktemp -d)
+          REPO_NAME=$(echo "${GITHUB_REPOSITORY#*/}" | tr -cd 'a-zA-Z0-9._-')
+          ASSET_PATH="${ASSET_DIR}/${REPO_NAME}-debug-build-${GITHUB_RUN_NUMBER}.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$ASSET_PATH"
+
           RELEASE_TAG="debug-apk-build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
           RELEASE_TITLE="Debug APK Build #${GITHUB_RUN_NUMBER}"
           RELEASE_NOTES=$(cat <<EOF
-          This is an automatically generated debug APK.
+          Automatically generated debug APK.
           - Built by: GitHub Actions
-          - Run Number: ${GITHUB_RUN_NUMBER}
-          - Run Attempt: ${GITHUB_RUN_ATTEMPT}
-          - Commit SHA: ${GITHUB_SHA}
-          - Intended for testing only (not a Play Store production release).
-          - Signed with the project debug keystore.
+          - Run: #${GITHUB_RUN_NUMBER} (attempt ${GITHUB_RUN_ATTEMPT})
+          - Commit: ${GITHUB_SHA}
+          - Intended for testing only (not a Play Store release).
           EOF
           )
+
           gh release create "$RELEASE_TAG" "$ASSET_PATH" \
             --title "$RELEASE_TITLE" \
             --notes "$RELEASE_NOTES" \
             --target "${GITHUB_SHA}" \
             --latest
-
-      - name: Report APK download result
-        if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          RELEASE_TAG="debug-apk-build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
-          ASSET_NAME="${{ steps.prepare_asset.outputs.asset_name }}"
-          if [ "${{ steps.publish_release.outcome }}" == "success" ]; then
-            RELEASE_URL=$(gh release view "$RELEASE_TAG" --json url --jq '.url')
-            echo "Release Tag: $RELEASE_TAG"
-            echo "Release Title: Debug APK Build #${GITHUB_RUN_NUMBER}"
-            echo "Release URL: $RELEASE_URL"
-            echo "APK Asset Filename: $ASSET_NAME"
-            {
-              echo "### APK Release Published Successfully"
-              echo "- **Download Page:** [GitHub Release Page]($RELEASE_URL)"
-              echo "- **APK File:** \`$ASSET_NAME\` (under the **Assets** section)"
-              echo "- **Backup:** The \`app-debug-apk\` Actions artifact is also available."
-            } >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "::warning::Release publishing failed, but the APK build and artifact upload succeeded."
-            {
-              echo "### Release Publishing Failed (Build Succeeded)"
-              echo "- Warning: Publishing to GitHub Releases failed."
-              echo "- The APK build **succeeded** and the backup Actions artifact named \`app-debug-apk\` remains available."
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
+          rm -rf "$ASSET_DIR"
