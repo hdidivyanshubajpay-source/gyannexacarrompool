@@ -11,6 +11,7 @@ import com.example.data.OnlineLobbyUiState
 import com.example.data.OnlineMultiplayerRepository
 import com.example.data.OnlineRoom
 import com.example.data.PlayerMetaPrefs
+import com.google.firebase.firestore.FirebaseFirestore
 import com.example.data.mapToDisc
 import com.example.engine.CarromBotAI
 import com.example.engine.CarromGeometry
@@ -60,6 +61,14 @@ class CarromViewModel(
     val currentUserId: String = "local_guest",
     private val initialGoogleName: String = "",
 ) : ViewModel() {
+    private val repo: OnlineMultiplayerRepository = onlineRepo ?: OnlineMultiplayerRepository(
+        try {
+            FirebaseFirestore.getInstance()
+        } catch (e: Throwable) {
+            FirebaseFirestore.getInstance()
+        },
+        currentUserId = currentUserId
+    )
     private val prefs = GamePreferences(application)
     private val metaPrefs = PlayerMetaPrefs(application)
     val sound = SoundFeedback(application)
@@ -91,7 +100,7 @@ class CarromViewModel(
     private val _cloudLeaderboard = MutableStateFlow<List<LeaderboardEntry>>(emptyList())
     val cloudLeaderboard: StateFlow<List<LeaderboardEntry>> = _cloudLeaderboard.asStateFlow()
 
-    private val _preferOnlineMode = MutableStateFlow(onlineRepo != null)
+    private val _preferOnlineMode = MutableStateFlow(true)
     val preferOnlineMode: StateFlow<Boolean> = _preferOnlineMode.asStateFlow()
 
     private var turnPocketedCoins = mutableListOf<CoinType>()
@@ -178,20 +187,20 @@ class CarromViewModel(
                 if (effective.coins != lastSyncedCoins || effective.matchesWon != lastSyncedWins) {
                     lastSyncedCoins = effective.coins
                     lastSyncedWins = effective.matchesWon
-                    onlineRepo?.syncLeaderboard(
+                    repo.syncLeaderboard(
                         name = effective.guestName,
                         level = effective.level,
                         coins = effective.coins,
                         wins = effective.matchesWon,
                     )
-                    onlineRepo?.upsertUserProfile(
+                    repo.upsertUserProfile(
                         userId = currentUserId,
                         name = effective.guestName,
                         loginType = if (initialGoogleName.isNotBlank() || currentUserId != "local_guest") "google" else "guest",
                         coins = effective.coins,
                         diamonds = effective.gems,
                     )
-                    onlineRepo?.updatePresence(
+                    repo.updatePresence(
                         name = effective.guestName,
                         level = effective.level,
                         status = currentPresenceStatus,
@@ -203,7 +212,7 @@ class CarromViewModel(
     }
 
     private fun startPresenceAndLeaderboardObservers() {
-        val repo = onlineRepo ?: return
+        val repo = this.repo
         presenceJob?.cancel()
         presenceJob = viewModelScope.launch {
             while (true) {
@@ -236,12 +245,12 @@ class CarromViewModel(
 
     suspend fun cleanupBeforeSignOut() {
         cancelOnlineWaitOrLeave()
-        onlineRepo?.removePresence()
+        repo.removePresence()
     }
 
     private fun updatePresenceStatus(status: String) {
         currentPresenceStatus = status
-        val repo = onlineRepo ?: return
+        val repo = this.repo
         viewModelScope.launch {
             val s = _stats.value
             repo.updatePresence(s.guestName, s.level, status)
@@ -258,8 +267,8 @@ class CarromViewModel(
             _overlay.value = LobbyOverlay.NONE
             sound.playQueen()
             val s = _stats.value
-            onlineRepo?.updatePresence(name, s.level, currentPresenceStatus)
-            onlineRepo?.syncLeaderboard(name, s.level, s.coins, s.matchesWon)
+            repo.updatePresence(name, s.level, currentPresenceStatus)
+            repo.syncLeaderboard(name, s.level, s.coins, s.matchesWon)
         }
     }
 
@@ -285,8 +294,8 @@ class CarromViewModel(
                         val updatedGems = (_stats.value.gems - cost).coerceAtLeast(0)
                         metaPrefs.mirrorCurrencies(_stats.value.coins, updatedGems)
                         _stats.update { it.copy(guestName = clean, guestLoggedIn = true, gems = updatedGems) }
-                        onlineRepo?.updatePresence(clean, _stats.value.level, currentPresenceStatus)
-                        onlineRepo?.syncLeaderboard(clean, _stats.value.level, _stats.value.coins, _stats.value.matchesWon)
+                        repo.updatePresence(clean, _stats.value.level, currentPresenceStatus)
+                        repo.syncLeaderboard(clean, _stats.value.level, _stats.value.coins, _stats.value.matchesWon)
                         sound.playQueen()
                         onResult(true, "Name updated to $clean!")
                     } else {
@@ -452,19 +461,7 @@ class CarromViewModel(
             )
         }
         _overlay.value = LobbyOverlay.ONLINE_WAIT
-        val repo = onlineRepo
-        if (repo == null) {
-            _onlineLobby.update {
-                it.copy(
-                    phase = OnlineLobbyPhase.ERROR,
-                    errorMessage = "Sign in with Google to create Live Online Rooms and play with friends!",
-                    isBusy = false,
-                    needsGoogleSignIn = true,
-                )
-            }
-            _overlay.value = LobbyOverlay.ONLINE_WAIT
-            return
-        }
+        val repo = this.repo
         viewModelScope.launch {
             val s = _stats.value
             val result = repo.createRoom(
@@ -523,19 +520,7 @@ class CarromViewModel(
             )
         }
         _overlay.value = LobbyOverlay.ONLINE_WAIT
-        val repo = onlineRepo
-        if (repo == null) {
-            _onlineLobby.update {
-                it.copy(
-                    phase = OnlineLobbyPhase.ERROR,
-                    errorMessage = "Sign in with Google to join Live Online Rooms!",
-                    isBusy = false,
-                    needsGoogleSignIn = true,
-                )
-            }
-            _overlay.value = LobbyOverlay.ONLINE_WAIT
-            return
-        }
+        val repo = this.repo
         viewModelScope.launch {
             val s = _stats.value
             val result = repo.joinRoomByCode(clean, s.guestName, s.level)
@@ -581,18 +566,7 @@ class CarromViewModel(
         }
         _overlay.value = LobbyOverlay.ONLINE_WAIT
         updatePresenceStatus("MATCHMAKING")
-        val repo = onlineRepo
-        if (repo == null) {
-            _onlineLobby.update {
-                it.copy(
-                    phase = OnlineLobbyPhase.ERROR,
-                    errorMessage = "Sign in with Google to play Online Multiplayer, or play Offline vs Bot now!",
-                    isBusy = false,
-                    needsGoogleSignIn = true,
-                )
-            }
-            return
-        }
+        val repo = this.repo
         viewModelScope.launch {
             val s = _stats.value
             val result = repo.findOrCreateMatchmakingRoom(

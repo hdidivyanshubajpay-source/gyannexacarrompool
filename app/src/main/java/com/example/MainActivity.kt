@@ -251,16 +251,12 @@ private fun AppContent(
             factory = viewModelFactory {
                 initializer {
                     val app = checkNotNull(this[APPLICATION_KEY]) as Application
-                    val repo = if (user != null) {
-                        try {
-                            val databaseId = app.getString(R.string.firestore_database_id)
-                            val db = FirebaseFirestore.getInstance(databaseId)
-                            OnlineMultiplayerRepository(db)
-                        } catch (e: Throwable) {
-                            e.printStackTrace()
-                            null
-                        }
-                    } else {
+                    val repo = try {
+                        val databaseId = app.getString(R.string.firestore_database_id)
+                        val db = FirebaseFirestore.getInstance(databaseId)
+                        OnlineMultiplayerRepository(db, currentUserId = uid)
+                    } catch (e: Throwable) {
+                        e.printStackTrace()
                         null
                     }
                     CarromViewModel(

@@ -22,13 +22,17 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import kotlin.random.Random
 
-class OnlineMultiplayerRepository(private val db: FirebaseFirestore) {
+class OnlineMultiplayerRepository(
+    private val db: FirebaseFirestore,
+    private val currentUserId: String = "",
+) {
     private val auth
         get() = Firebase.auth
 
     private fun requireUserId(): String =
         auth.currentUser?.uid
-            ?: throw IllegalStateException("Please sign in with Google before using online multiplayer.")
+            .orEmpty()
+            .ifBlank { currentUserId.ifBlank { "guest_" + System.currentTimeMillis() } }
 
     private fun sanitizeName(raw: String): String =
         raw.trim().ifBlank { "Player" }.take(32)
