@@ -44,9 +44,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.credentials.CredentialManager
 import com.example.analytics.AnalyticsHelper
-import com.example.auth.onGoogleSignInClicked
+import com.example.auth.rememberGoogleSignInLauncher
 import com.example.auth.signOutGoogle
 import com.example.data.FirebaseInitHelper
 import com.example.data.GameStrings
@@ -398,105 +397,33 @@ private fun AppContent(
             }
         }
         val scope = rememberCoroutineScope()
-        val cm = remember(context) {
-            try {
-                CredentialManager.create(context)
-            } catch (e: Throwable) {
-                e.printStackTrace()
-                null
-            }
-        }
+        val launchGoogleSignIn = rememberGoogleSignInLauncher(
+            onAuthSuccess = {
+                currentUser = try {
+                    Firebase.auth.currentUser
+                } catch (e: Throwable) {
+                    e.printStackTrace()
+                    null
+                }
+                if (currentUser != null) {
+                    persistSession("google")
+                    AnalyticsHelper.logLogin(context, "google")
+                    viewModel.closeOverlay()
+                }
+            },
+            onAuthError = { /* AlertDialog shown by GoogleAuthHelper */ },
+            onAuthCancelled = { /* AlertDialog shown by GoogleAuthHelper */ },
+        )
         GyanNexaCarromApp(
             viewModel = viewModel,
             isGoogleSignedIn = user != null,
-            onGoogleSignIn = {
-                val manager = cm
-                if (manager == null) {
-                    try {
-                        android.widget.Toast.makeText(
-                            context,
-                            "Google Sign-In failed: CredentialManager unavailable",
-                            android.widget.Toast.LENGTH_LONG,
-                        ).show()
-                    } catch (e: Throwable) {
-                        e.printStackTrace()
-                    }
-                    return@GyanNexaCarromApp
-                }
-                try {
-                    onGoogleSignInClicked(
-                        context = context,
-                        credentialManager = manager,
-                        onAuthSuccess = {
-                            currentUser = try {
-                                Firebase.auth.currentUser
-                            } catch (e: Throwable) {
-                                e.printStackTrace()
-                                null
-                            }
-                            if (currentUser != null) {
-                                persistSession("google")
-                                AnalyticsHelper.logLogin(context, "google")
-                                viewModel.closeOverlay()
-                            } else {
-                                try {
-                                    android.widget.Toast.makeText(
-                                        context,
-                                        "Google Sign-In failed: Firebase user is null after auth",
-                                        android.widget.Toast.LENGTH_LONG,
-                                    ).show()
-                                } catch (e: Throwable) {
-                                    e.printStackTrace()
-                                }
-                            }
-                        },
-                        onAuthError = { msg ->
-                            try {
-                                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
-                            } catch (e: Throwable) {
-                                e.printStackTrace()
-                            }
-                        },
-                        scope = scope,
-                    )
-                } catch (e: Throwable) {
-                    e.printStackTrace()
-                    try {
-                        android.widget.Toast.makeText(
-                            context,
-                            "Google Sign-In failed [${e::class.java.simpleName}]: ${e.message}",
-                            android.widget.Toast.LENGTH_LONG,
-                        ).show()
-                    } catch (t: Throwable) {
-                        t.printStackTrace()
-                    }
-                }
-            },
+            onGoogleSignIn = launchGoogleSignIn,
             onSignOut = {
-                val manager = cm
-                if (manager != null) {
-                    signOutGoogle(
-                        credentialManager = manager,
-                        scope = scope,
-                        onBeforeSignOut = { viewModel.cleanupBeforeSignOut() },
-                        onSignOutComplete = {
-                            try {
-                                sessionPrefs?.edit()?.putBoolean(KEY_SESSION_ACTIVE, false)?.apply()
-                            } catch (e: Throwable) {
-                                e.printStackTrace()
-                            }
-                            currentUser = null
-                            hasActiveSession = false
-                        },
-                    )
-                } else {
-                    scope.launch {
-                        try {
-                            viewModel.cleanupBeforeSignOut()
-                            Firebase.auth.signOut()
-                        } catch (e: Throwable) {
-                            e.printStackTrace()
-                        }
+                signOutGoogle(
+                    context = context,
+                    scope = scope,
+                    onBeforeSignOut = { viewModel.cleanupBeforeSignOut() },
+                    onSignOutComplete = {
                         try {
                             sessionPrefs?.edit()?.putBoolean(KEY_SESSION_ACTIVE, false)?.apply()
                         } catch (e: Throwable) {
@@ -504,8 +431,8 @@ private fun AppContent(
                         }
                         currentUser = null
                         hasActiveSession = false
-                    }
-                }
+                    },
+                )
             },
         )
     }

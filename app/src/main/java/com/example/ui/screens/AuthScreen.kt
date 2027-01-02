@@ -54,9 +54,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.credentials.CredentialManager
 import com.example.analytics.AnalyticsHelper
-import com.example.auth.onGoogleSignInClicked
+import com.example.auth.rememberGoogleSignInLauncher
 import com.example.ui.components.GyanNexaLogoBadge
 import com.example.ui.theme.BrassBright
 import com.example.ui.theme.BrassGold
@@ -78,19 +77,26 @@ fun AuthScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) {
-        try {
-            CredentialManager.create(context)
-        } catch (e: Throwable) {
-            e.printStackTrace()
-            null
-        }
-    }
 
     val loadingProgress = remember { Animatable(0f) }
     var showButtons by remember { mutableStateOf(false) }
     var isGoogleLoading by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
+
+    val launchGoogleSignIn = rememberGoogleSignInLauncher(
+        onAuthSuccess = {
+            isGoogleLoading = false
+            AnalyticsHelper.logLogin(context, "google")
+            onAuthSuccess()
+        },
+        onAuthError = { msg ->
+            isGoogleLoading = false
+            statusMessage = msg
+        },
+        onAuthCancelled = {
+            isGoogleLoading = false
+        },
+    )
 
     LaunchedEffect(Unit) {
         AnalyticsHelper.logScreenView(context, "welcome_login")
@@ -246,47 +252,8 @@ fun AuthScreen(
                         enabled = !isGoogleLoading,
                         onClick = {
                             statusMessage = null
-                            val cm = credentialManager
-                            if (cm == null) {
-                                val msg = "Google Sign-In failed: CredentialManager unavailable"
-                                statusMessage = msg
-                                try {
-                                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
-                                } catch (e: Throwable) {
-                                    e.printStackTrace()
-                                }
-                                return@GlossyWelcomeButton
-                            }
                             isGoogleLoading = true
-                            try {
-                                onGoogleSignInClicked(
-                                    context = context,
-                                    credentialManager = cm,
-                                    onAuthSuccess = {
-                                        isGoogleLoading = false
-                                        AnalyticsHelper.logLogin(context, "google")
-                                        onAuthSuccess()
-                                    },
-                                    onAuthError = { msg ->
-                                        isGoogleLoading = false
-                                        statusMessage = msg
-                                    },
-                                    scope = scope,
-                                    onAuthCancelled = {
-                                        isGoogleLoading = false
-                                    },
-                                )
-                            } catch (e: Throwable) {
-                                e.printStackTrace()
-                                isGoogleLoading = false
-                                val msg = "Google Sign-In failed [${e::class.java.simpleName}]: ${e.message}"
-                                statusMessage = msg
-                                try {
-                                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
-                                } catch (t: Throwable) {
-                                    t.printStackTrace()
-                                }
-                            }
+                            launchGoogleSignIn()
                         },
                     ) {
                         if (isGoogleLoading) {
