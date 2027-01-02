@@ -138,7 +138,71 @@ class PlayerMetaPrefs(context: Context) {
         }
     }
 
+    fun getUnlockedAvatarIds(): Set<String> = try {
+        (prefs?.getStringSet(KEY_UNLOCKED_AVATARS, emptySet())?.toSet() ?: emptySet()) + "default"
+    } catch (e: Throwable) {
+        e.printStackTrace()
+        setOf("default")
+    }
+
+    fun addUnlockedAvatarId(id: String) {
+        try {
+            val current = prefs?.getStringSet(KEY_UNLOCKED_AVATARS, emptySet())?.toMutableSet() ?: mutableSetOf()
+            current.add("default")
+            current.add(id)
+            prefs?.edit()?.putStringSet(KEY_UNLOCKED_AVATARS, current)?.apply()
+        } catch (e: Throwable) {
+            e.printStackTrace()
+        }
+    }
+
+    fun getSelectedAvatarId(): String = try {
+        prefs?.getString(KEY_SELECTED_AVATAR, "default")?.takeIf { it.isNotBlank() } ?: "default"
+    } catch (e: Throwable) {
+        e.printStackTrace()
+        "default"
+    }
+
+    fun saveSelectedAvatarId(id: String) {
+        try {
+            prefs?.edit()?.putString(KEY_SELECTED_AVATAR, id)?.apply()
+        } catch (e: Throwable) {
+            e.printStackTrace()
+        }
+    }
+
+    fun getLuckyShotLastPlayedMs(): Long = try {
+        prefs?.getLong(KEY_LUCKY_SHOT_LAST_PLAYED, 0L) ?: 0L
+    } catch (e: Throwable) {
+        e.printStackTrace()
+        0L
+    }
+
+    fun saveLuckyShotLastPlayedMs(timestampMs: Long) {
+        try {
+            prefs?.edit()?.putLong(KEY_LUCKY_SHOT_LAST_PLAYED, timestampMs)?.apply()
+        } catch (e: Throwable) {
+            e.printStackTrace()
+        }
+    }
+
+    fun getSpinWheelLastPlayedMs(): Long = try {
+        prefs?.getLong(KEY_SPIN_WHEEL_LAST_PLAYED, 0L) ?: 0L
+    } catch (e: Throwable) {
+        e.printStackTrace()
+        0L
+    }
+
+    fun saveSpinWheelLastPlayedMs(timestampMs: Long) {
+        try {
+            prefs?.edit()?.putLong(KEY_SPIN_WHEEL_LAST_PLAYED, timestampMs)?.apply()
+        } catch (e: Throwable) {
+            e.printStackTrace()
+        }
+    }
+
     companion object {
+        const val COOLDOWN_24H_MS = 24L * 60L * 60L * 1000L
         private const val PREFS_NAME = "gyannexa_player_meta_prefs"
         private const val KEY_HAS_CUSTOM_NAME = "has_custom_name"
         private const val KEY_CUSTOM_NAME = "custom_name"
@@ -152,5 +216,9 @@ class PlayerMetaPrefs(context: Context) {
         private const val KEY_COSMETICS = "unlocked_cosmetics"
         private const val KEY_EQUIPPED_STRIKER = "equipped_striker_id"
         private const val KEY_UNLOCKED_STRIKERS = "unlocked_striker_ids"
+        private const val KEY_UNLOCKED_AVATARS = "unlocked_avatar_ids"
+        private const val KEY_SELECTED_AVATAR = "selected_avatar_id"
+        private const val KEY_LUCKY_SHOT_LAST_PLAYED = "last_lucky_shot_timestamp"
+        private const val KEY_SPIN_WHEEL_LAST_PLAYED = "last_spin_wheel_timestamp"
     }
 }

@@ -50,14 +50,21 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import com.example.data.PlayerMetaPrefs
+import com.example.model.PassAvatarCatalog
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -232,6 +239,7 @@ fun LeaderboardDialog(
 
 @Composable
 fun SpinWheelDialog(
+    lastPlayedMs: Long = 0L,
     onWinPrize: (coins: Int, gems: Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -251,6 +259,15 @@ fun SpinWheelDialog(
     val scope = rememberCoroutineScope()
     var spinning by remember { mutableStateOf(false) }
     var lastResult by remember { mutableStateOf<String?>(null) }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(lastPlayedMs) {
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            delay(1_000L)
+        }
+    }
+    val remainingMs = (PlayerMetaPrefs.COOLDOWN_24H_MS - (nowMs - lastPlayedMs)).coerceAtLeast(0L)
+    val onCooldown = remainingMs > 0L
 
     WoodDialogShell(title = "Golden Spin Wheel", onDismiss = { if (!spinning) onDismiss() }) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
@@ -314,12 +331,25 @@ fun SpinWheelDialog(
                     color = PlusGreen,
                 )
             }
+            if (onCooldown && !spinning) {
+                Text(
+                    text = "Next free spin in ${formatCooldownRemaining(remainingMs)}",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = BrassBright,
+                    textAlign = TextAlign.Center,
+                )
+            }
             Spacer(Modifier.height(14.dp))
             BrassPrimaryButton(
-                text = if (spinning) "Spinning..." else "SPIN NOW",
-                enabled = !spinning,
+                text = when {
+                    spinning -> "Spinning..."
+                    onCooldown -> "Next free spin in ${formatCooldownRemaining(remainingMs)}"
+                    else -> "SPIN NOW"
+                },
+                enabled = !spinning && !onCooldown,
                 onClick = {
-                    if (!spinning) {
+                    if (!spinning && !onCooldown) {
                         spinning = true
                         lastResult = null
                         val winIndex = Random.nextInt(prizes.size)
@@ -347,6 +377,7 @@ fun SpinWheelDialog(
  */
 @Composable
 fun LuckyShotDialog(
+    lastPlayedMs: Long = 0L,
     onWinPrize: (coins: Int, gems: Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -354,13 +385,27 @@ fun LuckyShotDialog(
     var pullX by remember { mutableFloatStateOf(0f) }
     var pullY by remember { mutableFloatStateOf(0f) }
     var shotsTaken by remember { mutableIntStateOf(0) }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(lastPlayedMs) {
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            delay(1_000L)
+        }
+    }
+    val remainingMs = (PlayerMetaPrefs.COOLDOWN_24H_MS - (nowMs - lastPlayedMs)).coerceAtLeast(0L)
+    val onCooldown = remainingMs > 0L
 
     WoodDialogShell(title = "Lucky Shot Target", onDismiss = onDismiss) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
             Text(
-                text = "Drag the golden striker back and release onto the bullseye!",
+                text = if (onCooldown) {
+                    "Next free shot in ${formatCooldownRemaining(remainingMs)}"
+                } else {
+                    "Drag the golden striker back and release onto the bullseye!"
+                },
                 fontSize = 12.sp,
-                color = ParchmentMuted,
+                fontWeight = if (onCooldown) FontWeight.Bold else FontWeight.Normal,
+                color = if (onCooldown) BrassBright else ParchmentMuted,
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(10.dp))
@@ -371,7 +416,8 @@ fun LuckyShotDialog(
                     .clip(RoundedCornerShape(16.dp))
                     .background(Color(0xFFDFB97C))
                     .border(4.dp, Color(0xFF4A2511), RoundedCornerShape(16.dp))
-                    .pointerInput(Unit) {
+                    .pointerInput(onCooldown) {
+                        if (onCooldown) return@pointerInput
                         detectDragGestures(
                             onDrag = { change, drag ->
                                 change.consume()
@@ -433,8 +479,24 @@ fun LuckyShotDialog(
                 Spacer(Modifier.height(10.dp))
                 Text(resultText.orEmpty(), fontSize = 15.sp, fontWeight = FontWeight.Black, color = PlusGreen, textAlign = TextAlign.Center)
             }
+            if (onCooldown) {
+                Spacer(Modifier.height(10.dp))
+                BrassPrimaryButton(
+                    text = "Next free shot in ${formatCooldownRemaining(remainingMs)}",
+                    enabled = false,
+                    onClick = {},
+                    modifier = Modifier.fillMaxWidth().testTag("lucky_shot_cooldown_button"),
+                )
+            }
         }
     }
+}
+
+private fun formatCooldownRemaining(remainingMs: Long): String {
+    val totalMinutes = (remainingMs / 60_000L).coerceAtLeast(1L)
+    val hours = totalMinutes / 60L
+    val mins = totalMinutes % 60L
+    return if (hours > 0L) "${hours}h ${mins}m" else "${mins}m"
 }
 
 @Composable
@@ -752,6 +814,9 @@ fun ProfileDialog(
     stats: PlayerStats,
     isPremiumPassUnlocked: Boolean = false,
     isGoogleSignedIn: Boolean = false,
+    selectedAvatarId: String = "default",
+    unlockedAvatarIds: Set<String> = setOf("default"),
+    onSelectAvatar: (String) -> Unit = {},
     onChangeName: (String, onResult: (Boolean, String) -> Unit) -> Unit = { _, cb -> cb(false, "Unavailable") },
     onGoogleSignIn: (() -> Unit)? = null,
     onSignOut: (() -> Unit)? = null,
@@ -761,6 +826,7 @@ fun ProfileDialog(
     var nameDraft by remember(stats.guestName) { mutableStateOf(stats.guestName.take(15)) }
     var feedbackMsg by remember { mutableStateOf<String?>(null) }
     var feedbackIsError by remember { mutableStateOf(false) }
+    val activeAvatar = PassAvatarCatalog.byId(selectedAvatarId)
 
     WoodDialogShell(title = "Player Profile", onDismiss = onDismiss) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
@@ -769,11 +835,11 @@ fun ProfileDialog(
                     modifier = Modifier
                         .size(70.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(if (isPremiumPassUnlocked) Color(0xFF1D4ED8) else Color(0xFF1E3A8A))
-                        .border(2.5.dp, if (isPremiumPassUnlocked) Color(0xFFFDE047) else BrassBright, RoundedCornerShape(16.dp)),
+                        .background(Brush.verticalGradient(listOf(activeAvatar.bgTop, activeAvatar.bgBottom)))
+                        .border(2.5.dp, if (isPremiumPassUnlocked) Color(0xFFFDE047) else activeAvatar.borderColor, RoundedCornerShape(16.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Filled.Person, contentDescription = null, tint = IvoryCream, modifier = Modifier.size(42.dp))
+                    Icon(activeAvatar.icon, contentDescription = activeAvatar.label, tint = activeAvatar.tint, modifier = Modifier.size(40.dp))
                 }
                 if (isPremiumPassUnlocked) {
                     Box(
@@ -928,6 +994,55 @@ fun ProfileDialog(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("${stats.queensCaptured}", fontWeight = FontWeight.Black, color = RubyQueen, fontSize = 20.sp)
                     Text("Queens", fontSize = 11.sp, color = ParchmentMuted)
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Text("Carrom Pass Avatars", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = ParchmentMuted)
+            Spacer(Modifier.height(6.dp))
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                items(PassAvatarCatalog.all, key = { it.id }) { av ->
+                    val unlocked = unlockedAvatarIds.contains(av.id) || av.id == PassAvatarCatalog.DEFAULT_ID
+                    val selected = av.id == selectedAvatarId
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(enabled = unlocked) { onSelectAvatar(av.id) }
+                            .padding(2.dp)
+                            .testTag("avatar_option_${av.id}"),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (unlocked) Brush.verticalGradient(listOf(av.bgTop, av.bgBottom))
+                                    else Brush.verticalGradient(listOf(Color(0xFF1F2937), Color(0xFF111827)))
+                                )
+                                .border(
+                                    width = if (selected) 2.5.dp else 1.dp,
+                                    color = if (selected) Color(0xFFFDE047) else if (unlocked) av.borderColor else Color(0xFF4B5563),
+                                    shape = RoundedCornerShape(12.dp),
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (unlocked) {
+                                Icon(av.icon, contentDescription = av.label, tint = av.tint, modifier = Modifier.size(26.dp))
+                            } else {
+                                Icon(Icons.Filled.Lock, contentDescription = "${av.label} locked", tint = ParchmentMuted, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                        Text(
+                            text = av.label,
+                            fontSize = 9.sp,
+                            fontWeight = if (selected) FontWeight.Black else FontWeight.Medium,
+                            color = if (selected) BrassBright else ParchmentMuted,
+                        )
+                    }
                 }
             }
 

@@ -53,10 +53,10 @@ fun ShopScreen(
     modifier: Modifier = Modifier,
 ) {
     val coinPacks = listOf(
-        Triple("Starter Stack", 5, 2_500),
-        Triple("Royal Bag", 15, 10_000),
-        Triple("Palace Vault", 40, 35_000),
-        Triple("Maharaja Chest", 100, 120_000),
+        Triple("Starter Stack", 5, 250),
+        Triple("Royal Bag", 15, 750),
+        Triple("Palace Vault", 40, 2_000),
+        Triple("Maharaja Chest", 100, 5_000),
     )
 
     Box(

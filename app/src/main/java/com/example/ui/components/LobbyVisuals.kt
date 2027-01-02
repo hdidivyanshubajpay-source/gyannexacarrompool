@@ -117,8 +117,10 @@ fun TopWoodHeaderBar(
     onInboxClick: () -> Unit,
     onAddGemsClick: () -> Unit,
     onAddCoinsClick: () -> Unit,
+    selectedAvatarId: String = "default",
     modifier: Modifier = Modifier,
 ) {
+    val avatar = com.example.model.PassAvatarCatalog.byId(selectedAvatarId)
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -160,15 +162,15 @@ fun TopWoodHeaderBar(
                         modifier = Modifier
                             .size(42.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(Brush.verticalGradient(listOf(Color(0xFF3B9BF5), Color(0xFF1350A8))))
-                            .border(2.dp, Color(0xFF0A244D), RoundedCornerShape(8.dp)),
+                            .background(Brush.verticalGradient(listOf(avatar.bgTop, avatar.bgBottom)))
+                            .border(2.dp, avatar.borderColor, RoundedCornerShape(8.dp)),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.Person,
+                            imageVector = avatar.icon,
                             contentDescription = "Profile",
-                            tint = Color(0xFF0D2D5E),
-                            modifier = Modifier.size(30.dp),
+                            tint = avatar.tint,
+                            modifier = Modifier.size(28.dp),
                         )
                     }
                     // Star level badge

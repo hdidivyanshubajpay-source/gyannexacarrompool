@@ -51,12 +51,33 @@ import com.example.ui.theme.ParchmentMuted
 import com.example.ui.theme.RubyQueen
 import com.example.ui.theme.WalnutCard
 
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.example.data.PlayerMetaPrefs
+import kotlinx.coroutines.delay
+
 @Composable
 fun EventsScreen(
     stats: PlayerStats,
     onOpenOverlay: (LobbyOverlay) -> Unit,
+    luckyShotLastPlayedMs: Long = 0L,
+    spinWheelLastPlayedMs: Long = 0L,
     modifier: Modifier = Modifier,
 ) {
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(luckyShotLastPlayedMs, spinWheelLastPlayedMs) {
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            delay(30_000L)
+        }
+    }
+    val luckyRemainingMs = (PlayerMetaPrefs.COOLDOWN_24H_MS - (nowMs - luckyShotLastPlayedMs)).coerceAtLeast(0L)
+    val spinRemainingMs = (PlayerMetaPrefs.COOLDOWN_24H_MS - (nowMs - spinWheelLastPlayedMs)).coerceAtLeast(0L)
+    val luckyCountdown = formatEventCooldown(luckyRemainingMs)
+    val spinCountdown = formatEventCooldown(spinRemainingMs)
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -86,8 +107,8 @@ fun EventsScreen(
             item {
                 EventCard(
                     title = "Lucky Shot Bullseye",
-                    subtitle = "Hit the golden center target to win +2 500 Coins & +10 Gems!",
-                    badge = "PLAY",
+                    subtitle = if (luckyRemainingMs > 0L) "Next free shot in $luckyCountdown" else "Hit the golden center target to win +2 500 Coins & +10 Gems!",
+                    badge = if (luckyRemainingMs > 0L) luckyCountdown else "PLAY",
                     icon = Icons.Filled.TrackChanges,
                     accent = RubyQueen,
                     onClick = { onOpenOverlay(LobbyOverlay.LUCKY_SHOT) },
@@ -97,8 +118,8 @@ fun EventsScreen(
             item {
                 EventCard(
                     title = "Golden Spin Wheel",
-                    subtitle = "Spin for instant Coins up to 10K and Gem jackpots!",
-                    badge = "SPIN",
+                    subtitle = if (spinRemainingMs > 0L) "Next free spin in $spinCountdown" else "Spin for instant Coins up to 10K and Gem jackpots!",
+                    badge = if (spinRemainingMs > 0L) spinCountdown else "SPIN",
                     icon = Icons.Filled.Casino,
                     accent = DiscBlueLight,
                     onClick = { onOpenOverlay(LobbyOverlay.SPIN_WHEEL) },
@@ -175,4 +196,11 @@ private fun EventCard(
             }
         }
     }
+}
+
+private fun formatEventCooldown(remainingMs: Long): String {
+    val totalMinutes = (remainingMs / 60_000L).coerceAtLeast(1L)
+    val hours = totalMinutes / 60L
+    val mins = totalMinutes % 60L
+    return if (hours > 0L) "${hours}h ${mins}m" else "${mins}m"
 }

@@ -158,6 +158,32 @@ class OnlineMultiplayerRepository(
         }
     }
 
+    suspend fun syncEventCooldown(userId: String, field: String, timestampMs: Long) {
+        try {
+            db.collection("users").document(userId)
+                .set(mapOf(field to timestampMs), com.google.firebase.firestore.SetOptions.merge())
+                .await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            e.printStackTrace()
+        }
+    }
+
+    suspend fun fetchEventCooldowns(userId: String): Pair<Long, Long> {
+        return try {
+            val snap = db.collection("users").document(userId).get().await()
+            val luckyShot = snap.getLong("lastLuckyShotMs") ?: 0L
+            val spinWheel = snap.getLong("lastSpinWheelMs") ?: 0L
+            luckyShot to spinWheel
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            0L to 0L
+        }
+    }
+
     // --- 2. CLOUD LEADERBOARD ---
     suspend fun syncLeaderboard(name: String, level: Int, coins: Int, wins: Int): Result<Unit> {
         var docPath = "leaderboard/${auth.currentUser?.uid ?: "unauth"}"

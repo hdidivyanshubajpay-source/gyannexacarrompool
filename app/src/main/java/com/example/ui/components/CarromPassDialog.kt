@@ -53,6 +53,7 @@ import com.example.model.ArenaCatalog
 import com.example.model.CarromPassCatalog
 import com.example.model.CarromPassState
 import com.example.model.CarromPassTier
+import com.example.model.PassAvatarCatalog
 import com.example.model.PassReward
 import com.example.model.PlayerStats
 import com.example.ui.theme.BrassBright
@@ -466,14 +467,32 @@ private fun PassRewardCard(
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = reward.title,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Black,
-                    color = if (isPremiumCard) BrassBright else IvoryCream,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (!reward.avatarId.isNullOrBlank()) {
+                        val av = PassAvatarCatalog.byId(reward.avatarId)
+                        Box(
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(Brush.verticalGradient(listOf(av.bgTop, av.bgBottom)))
+                                .border(1.dp, av.borderColor, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(av.icon, contentDescription = av.label, tint = av.tint, modifier = Modifier.size(12.dp))
+                        }
+                    }
+                    Text(
+                        text = reward.title,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Black,
+                        color = if (isPremiumCard) BrassBright else IvoryCream,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Text(
                     text = reward.subtitle,
                     fontSize = 9.sp,

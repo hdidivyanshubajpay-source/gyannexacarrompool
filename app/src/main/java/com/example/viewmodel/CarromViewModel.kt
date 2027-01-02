@@ -92,6 +92,46 @@ class CarromViewModel(
     )
     val passState: StateFlow<CarromPassState> = _passState.asStateFlow()
 
+    private val _unlockedAvatarIds = MutableStateFlow(
+        try {
+            metaPrefs.getUnlockedAvatarIds()
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            setOf("default")
+        },
+    )
+    val unlockedAvatarIds: StateFlow<Set<String>> = _unlockedAvatarIds.asStateFlow()
+
+    private val _selectedAvatarId = MutableStateFlow(
+        try {
+            metaPrefs.getSelectedAvatarId()
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            "default"
+        },
+    )
+    val selectedAvatarId: StateFlow<String> = _selectedAvatarId.asStateFlow()
+
+    private val _luckyShotLastPlayedMs = MutableStateFlow(
+        try {
+            metaPrefs.getLuckyShotLastPlayedMs()
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            0L
+        },
+    )
+    val luckyShotLastPlayedMs: StateFlow<Long> = _luckyShotLastPlayedMs.asStateFlow()
+
+    private val _spinWheelLastPlayedMs = MutableStateFlow(
+        try {
+            metaPrefs.getSpinWheelLastPlayedMs()
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            0L
+        },
+    )
+    val spinWheelLastPlayedMs: StateFlow<Long> = _spinWheelLastPlayedMs.asStateFlow()
+
     private val _route = MutableStateFlow(GameRoute.LOBBY)
     val route: StateFlow<GameRoute> = _route.asStateFlow()
 
@@ -277,6 +317,22 @@ class CarromViewModel(
             startPresenceAndLeaderboardObservers()
         } catch (e: Throwable) {
             e.printStackTrace()
+        }
+        viewModelScope.launch {
+            try {
+                val (remoteLuckyShot, remoteSpinWheel) = repo?.fetchEventCooldowns(currentUserId) ?: return@launch
+                if (remoteLuckyShot > _luckyShotLastPlayedMs.value) {
+                    _luckyShotLastPlayedMs.value = remoteLuckyShot
+                    metaPrefs.saveLuckyShotLastPlayedMs(remoteLuckyShot)
+                }
+                if (remoteSpinWheel > _spinWheelLastPlayedMs.value) {
+                    _spinWheelLastPlayedMs.value = remoteSpinWheel
+                    metaPrefs.saveSpinWheelLastPlayedMs(remoteSpinWheel)
+                }
+            } catch (e: Throwable) {
+                if (e is CancellationException) throw e
+                e.printStackTrace()
+            }
         }
     }
 
@@ -492,6 +548,10 @@ class CarromViewModel(
                     if (reward.coins > 0 || reward.diamonds > 0) {
                         prefs.addCoinsAndGems(reward.coins, reward.diamonds)
                     }
+                    if (!reward.avatarId.isNullOrBlank()) {
+                        metaPrefs.addUnlockedAvatarId(reward.avatarId)
+                        _unlockedAvatarIds.update { it + reward.avatarId }
+                    }
                     val updated = _passState.value.copy(
                         claimedFreeTiers = _passState.value.claimedFreeTiers + tierNumber,
                         statusMessage = "Claimed Tier $tierNumber Free: ${reward.title}!",
@@ -535,6 +595,10 @@ class CarromViewModel(
                     }
                     if (!reward.cosmeticId.isNullOrBlank()) {
                         metaPrefs.addUnlockedCosmetic(reward.cosmeticId)
+                    }
+                    if (!reward.avatarId.isNullOrBlank()) {
+                        metaPrefs.addUnlockedAvatarId(reward.avatarId)
+                        _unlockedAvatarIds.update { it + reward.avatarId }
                     }
                     val updated = _passState.value.copy(
                         claimedPremiumTiers = _passState.value.claimedPremiumTiers + tierNumber,
@@ -1266,17 +1330,46 @@ class CarromViewModel(
         }
     }
 
+    fun selectAvatar(avatarId: String) {
+        try {
+            if (_unlockedAvatarIds.value.contains(avatarId) || avatarId == "default") {
+                _selectedAvatarId.value = avatarId
+                metaPrefs.saveSelectedAvatarId(avatarId)
+            }
+        } catch (e: Throwable) {
+            e.printStackTrace()
+        }
+    }
+
     fun claimSpinPrize(coinsGain: Int, gemsGain: Int) {
+        val now = System.currentTimeMillis()
+        if (now - _spinWheelLastPlayedMs.value < PlayerMetaPrefs.COOLDOWN_24H_MS) return
+        _spinWheelLastPlayedMs.value = now
+        metaPrefs.saveSpinWheelLastPlayedMs(now)
         viewModelScope.launch {
-            prefs.claimSpinReward(coinsGain, gemsGain)
-            sound.playWin()
+            try {
+                prefs.claimSpinReward(coinsGain, gemsGain)
+                sound.playWin()
+                repo?.syncEventCooldown(currentUserId, "lastSpinWheelMs", now)
+            } catch (e: Throwable) {
+                e.printStackTrace()
+            }
         }
     }
 
     fun claimLuckyShotPrize(coinsGain: Int, gemsGain: Int) {
+        val now = System.currentTimeMillis()
+        if (now - _luckyShotLastPlayedMs.value < PlayerMetaPrefs.COOLDOWN_24H_MS) return
+        _luckyShotLastPlayedMs.value = now
+        metaPrefs.saveLuckyShotLastPlayedMs(now)
         viewModelScope.launch {
-            prefs.addCoinsAndGems(coinsGain, gemsGain)
-            sound.playWin()
+            try {
+                prefs.addCoinsAndGems(coinsGain, gemsGain)
+                sound.playWin()
+                repo?.syncEventCooldown(currentUserId, "lastLuckyShotMs", now)
+            } catch (e: Throwable) {
+                e.printStackTrace()
+            }
         }
     }
 

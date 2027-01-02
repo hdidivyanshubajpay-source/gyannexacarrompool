@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.SportsEsports
@@ -57,7 +56,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import com.example.analytics.AnalyticsHelper
-import com.example.auth.attemptAutoSignIn
 import com.example.auth.onGoogleSignInClicked
 import com.example.ui.components.GyanNexaLogoBadge
 import com.example.ui.theme.BrassBright
@@ -69,8 +67,8 @@ import kotlinx.coroutines.delay
 
 /**
  * Carrom Pool-style full-screen Welcome / Login screen with dark wooden & royal-blue styling,
- * centered GyanNexa Carrom logo, brief loading bar, and three glossy action buttons:
- * Continue with Facebook, Continue with Google, and Play as Guest.
+ * centered GyanNexa Carrom logo, brief loading bar, and two glossy action buttons:
+ * Sign in with Google and Continue as Guest.
  */
 @Composable
 fun AuthScreen(
@@ -96,23 +94,6 @@ fun AuthScreen(
 
     LaunchedEffect(Unit) {
         AnalyticsHelper.logScreenView(context, "welcome_login")
-        // Attempt silent Google sign-in in the background without crashing if Firebase is unconfigured
-        if (credentialManager != null) {
-            try {
-                attemptAutoSignIn(
-                    context = context,
-                    credentialManager = credentialManager,
-                    onAuthSuccess = {
-                        AnalyticsHelper.logLogin(context, "google_auto")
-                        onAuthSuccess()
-                    },
-                    onUnauthenticated = { /* Stay on welcome screen */ },
-                    scope = scope,
-                )
-            } catch (e: Throwable) {
-                e.printStackTrace()
-            }
-        }
         loadingProgress.animateTo(
             targetValue = 1f,
             animationSpec = tween(durationMillis = 1100, easing = FastOutSlowInEasing),
@@ -256,34 +237,7 @@ fun AuthScreen(
                         }
                     }
 
-                    // 1. Glossy Blue "Continue with Facebook"
-                    GlossyWelcomeButton(
-                        topColor = Color(0xFF2B88FF),
-                        bottomColor = Color(0xFF0E55B8),
-                        borderColor = Color(0xFF93C5FD),
-                        testTag = "facebook_sign_in_button",
-                        enabled = !isGoogleLoading,
-                        onClick = {
-                            try {
-                                AnalyticsHelper.logLogin(context, "facebook_attempt")
-                                statusMessage = "Facebook Login setup pending — please tap Continue with Google or Play as Guest."
-                            } catch (e: Throwable) {
-                                e.printStackTrace()
-                                statusMessage = "Facebook Login unavailable right now. Please use Google or Guest."
-                            }
-                        },
-                    ) {
-                        FacebookBadgeIcon(modifier = Modifier.size(26.dp))
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            text = "Continue with Facebook",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.White,
-                        )
-                    }
-
-                    // 2. Glossy White "Continue with Google"
+                    // 1. Glossy White "Sign in with Google"
                     GlossyWelcomeButton(
                         topColor = Color(0xFFFFFFFF),
                         bottomColor = Color(0xFFE2E8F0),
@@ -294,7 +248,7 @@ fun AuthScreen(
                             statusMessage = null
                             val cm = credentialManager
                             if (cm == null) {
-                                statusMessage = "Google Sign-In unavailable on this device. Tap Play as Guest to play!"
+                                statusMessage = "Google Sign-In unavailable on this device. Please try Continue as Guest."
                                 return@GlossyWelcomeButton
                             }
                             isGoogleLoading = true
@@ -319,7 +273,7 @@ fun AuthScreen(
                             } catch (e: Throwable) {
                                 e.printStackTrace()
                                 isGoogleLoading = false
-                                statusMessage = "Google Sign-In unavailable right now. Tap Play as Guest!"
+                                statusMessage = "Google Sign-In unavailable right now. Please try Continue as Guest."
                             }
                         },
                     ) {
@@ -340,7 +294,7 @@ fun AuthScreen(
                             GoogleBadgeIcon(modifier = Modifier.size(24.dp))
                             Spacer(Modifier.width(12.dp))
                             Text(
-                                text = "Continue with Google",
+                                text = "Sign in with Google",
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color(0xFF1E293B),
@@ -348,7 +302,7 @@ fun AuthScreen(
                         }
                     }
 
-                    // 3. Glossy Gold/Wood "Play as Guest"
+                    // 2. Glossy Gold/Wood "Continue as Guest"
                     GlossyWelcomeButton(
                         topColor = Color(0xFFF6C445),
                         bottomColor = Color(0xFFAD6214),
@@ -376,7 +330,7 @@ fun AuthScreen(
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            text = "Play as Guest",
+                            text = "Continue as Guest",
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Black,
                             color = EspressoBg,
@@ -436,24 +390,6 @@ private fun GlossyWelcomeButton(
                 content()
             }
         }
-    }
-}
-
-@Composable
-private fun FacebookBadgeIcon(modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .clip(CircleShape)
-            .background(Color.White),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = "f",
-            fontSize = 20.sp,
-            fontWeight = FontWeight.Black,
-            color = Color(0xFF1877F2),
-            modifier = Modifier.padding(top = 1.dp),
-        )
     }
 }
 

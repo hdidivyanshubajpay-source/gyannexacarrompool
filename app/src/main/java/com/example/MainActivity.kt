@@ -259,7 +259,14 @@ private fun AppContent(
     }
 
     var hasActiveSession by remember {
-        mutableStateOf(true)
+        mutableStateOf(
+            try {
+                Firebase.auth.currentUser != null
+            } catch (e: Throwable) {
+                e.printStackTrace()
+                false
+            },
+        )
     }
 
     fun persistSession(provider: String) {
@@ -317,6 +324,24 @@ private fun AppContent(
     }
 
     val user = currentUser
+    if (!hasActiveSession) {
+        AuthScreen(
+            onAuthSuccess = {
+                try {
+                    currentUser = Firebase.auth.currentUser
+                    if (currentUser != null) {
+                        persistSession("google")
+                    }
+                } catch (e: Throwable) {
+                    e.printStackTrace()
+                }
+            },
+            onContinueAsGuest = {
+                persistSession("guest")
+            },
+        )
+        return
+    }
     val uid = user?.uid ?: guestPlayerId
     val googleName = user?.displayName?.trim().orEmpty()
 
@@ -474,6 +499,10 @@ fun GyanNexaCarromApp(
     val pendingArenaNeeded by viewModel.pendingArenaNeeded.collectAsStateWithLifecycle()
     val pendingConfirmArena by viewModel.pendingConfirmArena.collectAsStateWithLifecycle()
     val lastOpenedChest by viewModel.lastOpenedChest.collectAsStateWithLifecycle()
+    val unlockedAvatarIds by viewModel.unlockedAvatarIds.collectAsStateWithLifecycle()
+    val selectedAvatarId by viewModel.selectedAvatarId.collectAsStateWithLifecycle()
+    val luckyShotLastPlayedMs by viewModel.luckyShotLastPlayedMs.collectAsStateWithLifecycle()
+    val spinWheelLastPlayedMs by viewModel.spinWheelLastPlayedMs.collectAsStateWithLifecycle()
     val strings = remember(stats.language) { GameStrings(stats.language) }
 
     BackHandler(enabled = route == GameRoute.LOBBY && activeTab != AppTab.HOME && overlay == LobbyOverlay.NONE) {
@@ -501,6 +530,7 @@ fun GyanNexaCarromApp(
                         viewModel.selectTab(AppTab.SHOP)
                         viewModel.backFromArenaSelector()
                     },
+                    selectedAvatarId = selectedAvatarId,
                 )
             }
         },
@@ -549,6 +579,8 @@ fun GyanNexaCarromApp(
                                 AppTab.EVENTS -> EventsScreen(
                                     stats = stats,
                                     onOpenOverlay = viewModel::openOverlay,
+                                    luckyShotLastPlayedMs = luckyShotLastPlayedMs,
+                                    spinWheelLastPlayedMs = spinWheelLastPlayedMs,
                                 )
                                 AppTab.SHOP -> ShopScreen(
                                     stats = stats,
@@ -617,10 +649,12 @@ fun GyanNexaCarromApp(
             onDismiss = viewModel::closeOverlay,
         )
         LobbyOverlay.SPIN_WHEEL -> SpinWheelDialog(
+            lastPlayedMs = spinWheelLastPlayedMs,
             onWinPrize = viewModel::claimSpinPrize,
             onDismiss = viewModel::closeOverlay,
         )
         LobbyOverlay.LUCKY_SHOT -> LuckyShotDialog(
+            lastPlayedMs = luckyShotLastPlayedMs,
             onWinPrize = viewModel::claimLuckyShotPrize,
             onDismiss = viewModel::closeOverlay,
         )
@@ -680,6 +714,9 @@ fun GyanNexaCarromApp(
             stats = stats,
             isPremiumPassUnlocked = passState.isPremiumUnlocked,
             isGoogleSignedIn = isGoogleSignedIn,
+            selectedAvatarId = selectedAvatarId,
+            unlockedAvatarIds = unlockedAvatarIds,
+            onSelectAvatar = viewModel::selectAvatar,
             onChangeName = viewModel::changePlayerNameWithDiamonds,
             onGoogleSignIn = onGoogleSignIn,
             onSignOut = onSignOut,
