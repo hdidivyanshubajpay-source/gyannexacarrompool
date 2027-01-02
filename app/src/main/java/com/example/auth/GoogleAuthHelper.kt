@@ -3,17 +3,22 @@ package com.example.auth
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
+import android.widget.Toast
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
@@ -41,6 +46,27 @@ private const val HARDCODED_WEB_CLIENT_ID =
  * so Google Sign-In works reliably even when generated resources are absent.
  */
 private fun resolveDefaultWebClientId(context: Context): String = HARDCODED_WEB_CLIENT_ID
+
+private fun showAuthToast(context: Context, message: String) {
+    try {
+        val appCtx = context.applicationContext ?: context
+        Handler(Looper.getMainLooper()).post {
+            try {
+                Toast.makeText(appCtx, message, Toast.LENGTH_LONG).show()
+            } catch (e: Throwable) {
+                e.printStackTrace()
+            }
+        }
+    } catch (e: Throwable) {
+        e.printStackTrace()
+    }
+}
+
+private fun formatAuthError(e: Throwable): String = when (e) {
+    is GetCredentialException -> "Google Sign-In failed [${e.type}]: ${e.errorMessage ?: e.message ?: e.toString()}"
+    is FirebaseAuthException -> "Google Sign-In failed [${e.errorCode}]: ${e.message ?: e.toString()}"
+    else -> "Google Sign-In failed [${e::class.java.simpleName}]: ${e.localizedMessage ?: e.message ?: e.toString()}"
+}
 
 /**
  * Silent auto sign-in using GetGoogleIdOption (one credential option per request).
@@ -106,7 +132,9 @@ fun onGoogleSignInClicked(
     onAuthCancelled: () -> Unit = {},
 ) {
     val activity = context.findActivity() ?: run {
-        onAuthError("Unable to launch Google Sign-In without an Activity context")
+        val msg = "Google Sign-In failed: Unable to launch without an Activity context"
+        showAuthToast(context, msg)
+        onAuthError(msg)
         return
     }
     val clientId = resolveDefaultWebClientId(context)
@@ -122,16 +150,22 @@ fun onGoogleSignInClicked(
                 Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
                 onAuthSuccess()
             } else {
-                onAuthError("Unexpected credential type returned by Google Sign-In")
+                val msg = "Google Sign-In failed: Unexpected credential type (${cred.type})"
+                showAuthToast(context, msg)
+                onAuthError(msg)
             }
         } catch (e: GetCredentialCancellationException) {
-            Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
+            val msg = "Google Sign-In cancelled [${e.type}]: ${e.errorMessage ?: e.message ?: "Dismissed"}"
+            Log.w("Auth", msg, e)
+            showAuthToast(context, msg)
             onAuthCancelled()
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            Log.e("Auth", "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Sign in failed")
+        } catch (e: Throwable) {
+            val msg = formatAuthError(e)
+            Log.e("Auth", msg, e)
+            showAuthToast(context, msg)
+            onAuthError(msg)
         }
     }
 }
