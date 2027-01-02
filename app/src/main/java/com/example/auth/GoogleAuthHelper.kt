@@ -33,21 +33,14 @@ tailrec fun Context?.findActivity(): Activity? = when (this) {
     else -> null
 }
 
+private const val HARDCODED_WEB_CLIENT_ID =
+    "30384869641-t790i6fm0bnqecmva67bgpennfc5rgh7.apps.googleusercontent.com"
+
 /**
- * Safely resolves the Google Services generated `default_web_client_id` string resource
- * without causing a compile-time error when `google-services.json` is absent.
+ * Returns the hardcoded Web OAuth Client ID (client_type: 3) from app/google-services.json
+ * so Google Sign-In works reliably even when generated resources are absent.
  */
-@Suppress("DiscouragedApi")
-private fun resolveDefaultWebClientId(context: Context): String? {
-    val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
-    if (resId == 0) return null
-    return try {
-        context.getString(resId).takeIf { it.isNotBlank() }
-    } catch (e: Throwable) {
-        e.printStackTrace()
-        null
-    }
-}
+private fun resolveDefaultWebClientId(context: Context): String = HARDCODED_WEB_CLIENT_ID
 
 /**
  * Silent auto sign-in using GetGoogleIdOption (one credential option per request).
@@ -74,10 +67,7 @@ fun attemptAutoSignIn(
         onUnauthenticated()
         return
     }
-    val clientId = resolveDefaultWebClientId(context) ?: run {
-        onUnauthenticated()
-        return
-    }
+    val clientId = resolveDefaultWebClientId(context)
     val googleIdOption = GetGoogleIdOption.Builder()
         .setFilterByAuthorizedAccounts(true)
         .setServerClientId(clientId)
@@ -119,10 +109,7 @@ fun onGoogleSignInClicked(
         onAuthError("Unable to launch Google Sign-In without an Activity context")
         return
     }
-    val clientId = resolveDefaultWebClientId(context) ?: run {
-        onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
-        return
-    }
+    val clientId = resolveDefaultWebClientId(context)
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
     val request = GetCredentialRequest.Builder()
         .addCredentialOption(signInOption)
