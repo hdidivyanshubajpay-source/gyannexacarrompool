@@ -410,30 +410,67 @@ private fun AppContent(
             viewModel = viewModel,
             isGoogleSignedIn = user != null,
             onGoogleSignIn = {
-                val manager = cm ?: return@GyanNexaCarromApp
-                onGoogleSignInClicked(
-                    context = context,
-                    credentialManager = manager,
-                    onAuthSuccess = {
-                        currentUser = try {
-                            Firebase.auth.currentUser
-                        } catch (e: Throwable) {
-                            e.printStackTrace()
-                            null
-                        }
-                        persistSession("google")
-                        AnalyticsHelper.logLogin(context, "google")
-                        viewModel.closeOverlay()
-                    },
-                    onAuthError = { msg ->
-                        try {
-                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
-                        } catch (e: Throwable) {
-                            e.printStackTrace()
-                        }
-                    },
-                    scope = scope,
-                )
+                val manager = cm
+                if (manager == null) {
+                    try {
+                        android.widget.Toast.makeText(
+                            context,
+                            "Google Sign-In failed: CredentialManager unavailable",
+                            android.widget.Toast.LENGTH_LONG,
+                        ).show()
+                    } catch (e: Throwable) {
+                        e.printStackTrace()
+                    }
+                    return@GyanNexaCarromApp
+                }
+                try {
+                    onGoogleSignInClicked(
+                        context = context,
+                        credentialManager = manager,
+                        onAuthSuccess = {
+                            currentUser = try {
+                                Firebase.auth.currentUser
+                            } catch (e: Throwable) {
+                                e.printStackTrace()
+                                null
+                            }
+                            if (currentUser != null) {
+                                persistSession("google")
+                                AnalyticsHelper.logLogin(context, "google")
+                                viewModel.closeOverlay()
+                            } else {
+                                try {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        "Google Sign-In failed: Firebase user is null after auth",
+                                        android.widget.Toast.LENGTH_LONG,
+                                    ).show()
+                                } catch (e: Throwable) {
+                                    e.printStackTrace()
+                                }
+                            }
+                        },
+                        onAuthError = { msg ->
+                            try {
+                                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                            } catch (e: Throwable) {
+                                e.printStackTrace()
+                            }
+                        },
+                        scope = scope,
+                    )
+                } catch (e: Throwable) {
+                    e.printStackTrace()
+                    try {
+                        android.widget.Toast.makeText(
+                            context,
+                            "Google Sign-In failed [${e::class.java.simpleName}]: ${e.message}",
+                            android.widget.Toast.LENGTH_LONG,
+                        ).show()
+                    } catch (t: Throwable) {
+                        t.printStackTrace()
+                    }
+                }
             },
             onSignOut = {
                 val manager = cm

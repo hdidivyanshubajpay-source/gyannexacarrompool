@@ -248,7 +248,13 @@ fun AuthScreen(
                             statusMessage = null
                             val cm = credentialManager
                             if (cm == null) {
-                                statusMessage = "Google Sign-In unavailable on this device. Please try Continue as Guest."
+                                val msg = "Google Sign-In failed: CredentialManager unavailable"
+                                statusMessage = msg
+                                try {
+                                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                                } catch (e: Throwable) {
+                                    e.printStackTrace()
+                                }
                                 return@GlossyWelcomeButton
                             }
                             isGoogleLoading = true
@@ -273,7 +279,13 @@ fun AuthScreen(
                             } catch (e: Throwable) {
                                 e.printStackTrace()
                                 isGoogleLoading = false
-                                statusMessage = "Google Sign-In unavailable right now. Please try Continue as Guest."
+                                val msg = "Google Sign-In failed [${e::class.java.simpleName}]: ${e.message}"
+                                statusMessage = msg
+                                try {
+                                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                                } catch (t: Throwable) {
+                                    t.printStackTrace()
+                                }
                             }
                         },
                     ) {
